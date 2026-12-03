@@ -68,6 +68,23 @@ public class MainActivity extends Activity {
                 int q = path.indexOf('?');
                 if (q >= 0) path = path.substring(0, q);
                 if (path.isEmpty()) path = "index.html";
+                // Photos AnyList : téléchargées par l'application (pas de blocage CORS)
+                if (path.startsWith("anylist-photo/")) {
+                    String id = path.substring("anylist-photo/".length()).replace(".jpg", "");
+                    if (!id.matches("[0-9a-fA-F]{16,64}")) return new WebResourceResponse("text/plain", "utf-8", 400, "Bad Request", null, null);
+                    try {
+                        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL("https://photos.anylist.com/" + id + ".jpg").openConnection();
+                        c.setConnectTimeout(15000);
+                        c.setReadTimeout(30000);
+                        int code = c.getResponseCode();
+                        if (code != 200) return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, null);
+                        java.util.Map<String, String> h = new java.util.HashMap<>();
+                        h.put("Access-Control-Allow-Origin", "*");
+                        return new WebResourceResponse("image/jpeg", null, 200, "OK", h, c.getInputStream());
+                    } catch (Exception e) {
+                        return new WebResourceResponse("text/plain", "utf-8", 504, "Gateway Timeout", null, null);
+                    }
+                }
                 try {
                     InputStream in = getAssets().open(path);
                     String mime = path.endsWith(".html") ? "text/html"
