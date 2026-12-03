@@ -1,9 +1,16 @@
 package com.listespdr.app;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import androidx.core.content.FileProvider;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.webkit.JavascriptInterface;
@@ -16,37 +23,29 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
-import androidx.core.content.FileProvider;
-
-import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
-/**
- * Listes PDR: a full-screen WebView that runs the list app bundled in assets/index.html.
- * The page is served from a fixed https address so its storage (lists in localStorage,
- * photos in IndexedDB) stays the same from one launch to the next.
- */
 public class MainActivity extends Activity {
-
-    private static final String HOST = "appassets.androidplatform.net";
-    private static final String START_URL = "https://" + HOST + "/index.html";
-    private static final int REQ_PICK = 41;
-    private static final int REQ_SAVE = 42;
+    private static final String HOST = "https://appassets.androidplatform.net/";
+    private static final int REQ_CAMERA = 1, REQ_GALLERY = 2, REQ_FILE = 3, REQ_SAVE = 4, REQ_PERM_CAMERA = 10;
 
     private WebView web;
-    private ValueCallback<Uri[]> pendingPick;
+    private ValueCallback<Uri[]> pendingCallback;
     private Uri cameraUri;
-    private File cameraFile;
-    private String pendingSaveContent;
+    private String pendingSave;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().setStatusBarColor(Color.parseColor("#2a2c30"));
+        getWindow().setNavigationBarColor(Color.parseColor("#2a2c30"));
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#202226")));
+
         web = new WebView(this);
+        web.setBackgroundColor(Color.parseColor("#202226"));
         setContentView(web);
 
         WebSettings s = web.getSettings();
@@ -55,185 +54,196 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
-        s.setTextZoom(100);
+        s.setMediaPlaybackRequiresUserGesture(true);
 
-        web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        web.addJavascriptInterface(new Bridge(), "Android");
 
+        // Sert les fichiers de assets/ sous https://pdr.local/ (origine stable pour IndexedDB)
         web.setWebViewClient(new WebViewClient() {
             @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                Uri u = request.getUrl();
-                if (!HOST.equals(u.getHost())) return null;
-                String path = u.getPath();
-                if (path == null || path.equals("/") || path.isEmpty()) path = "/index.html";
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                String url = req.getUrl().toString();
+                if (!url.startsWith(HOST)) return null;
+                String path = url.substring(HOST.length());
+                int q = path.indexOf('?');
+                if (q >= 0) path = path.substring(0, q);
+                if (path.isEmpty()) path = "index.html";
                 try {
-                    InputStream in = getAssets().open(path.substring(1));
-                    return new WebResourceResponse(mimeFor(path), "utf-8", in);
-                } catch (IOException e) {
-                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null,
-                            new ByteArrayInputStream(new byte[0]));
+                    InputStream in = getAssets().open(path);
+                    String mime = path.endsWith(".html") ? "text/html"
+                            : path.endsWith(".js") ? "application/javascript"
+                            : path.endsWith(".css") ? "text/css"
+                            : path.endsWith(".png") ? "image/png" : "application/octet-stream";
+                    return new WebResourceResponse(mime, "utf-8", in);
+                } catch (Exception e) {
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, null);
                 }
             }
 
             @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri u = request.getUrl();
-                if (HOST.equals(u.getHost())) return false;
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, u));
-                } catch (Exception ignored) {
-                }
-                return true;
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                return !req.getUrl().toString().startsWith(HOST);
             }
         });
 
         web.setWebChromeClient(new WebChromeClient() {
             @Override
-            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
-                                             FileChooserParams params) {
-                return openChooser(callback, params);
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (pendingCallback != null) pendingCallback.onReceiveValue(null);
+                pendingCallback = cb;
+                String[] types = params.getAcceptTypes();
+                boolean image = false;
+                if (types != null) for (String t : types) if (t != null && t.startsWith("image")) image = true;
+                if (image && params.isCaptureEnabled()) startCamera();
+                else if (image) startGallery();
+                else startFilePicker();
+                return true;
             }
         });
 
-        if (state != null) web.restoreState(state);
-        if (web.getUrl() == null) web.loadUrl(START_URL);
-    }
-
-    private static String mimeFor(String path) {
-        if (path.endsWith(".html")) return "text/html";
-        if (path.endsWith(".js")) return "text/javascript";
-        if (path.endsWith(".css")) return "text/css";
-        if (path.endsWith(".png")) return "image/png";
-        if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
-        if (path.endsWith(".woff2")) return "font/woff2";
-        return "application/octet-stream";
-    }
-
-    /** Photo inputs offer the camera and the gallery; the CSV input opens the file picker. */
-    private boolean openChooser(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
-        if (pendingPick != null) pendingPick.onReceiveValue(null);
-        pendingPick = callback;
-        cameraUri = null;
-        cameraFile = null;
-
-        boolean images = false;
-        String[] types = params.getAcceptTypes();
-        if (types != null) {
-            for (String t : types) {
-                if (t != null && t.startsWith("image")) images = true;
-            }
-        }
-
-        Intent camera = null;
-        if (images) {
-            try {
-                File dir = new File(getCacheDir(), "photos");
-                if (!dir.exists()) dir.mkdirs();
-                cameraFile = File.createTempFile("photo_", ".jpg", dir);
-                cameraUri = FileProvider.getUriForFile(this, getPackageName() + ".files", cameraFile);
-                camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                camera.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
-                camera.setClipData(ClipData.newRawUri("photo", cameraUri));
-                camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (Exception e) {
-                camera = null;
-                cameraUri = null;
-                cameraFile = null;
-            }
-        }
-
-        Intent intent;
-        if (camera != null && params.isCaptureEnabled()) {
-            intent = camera;
+        if (state != null) {
+            web.restoreState(state);
+            String cu = state.getString("cameraUri");
+            if (cu != null) cameraUri = Uri.parse(cu);
         } else {
-            Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
-            pick.addCategory(Intent.CATEGORY_OPENABLE);
-            pick.setType(images ? "image/*" : "*/*");
-            intent = Intent.createChooser(pick, images ? "Photo de la pièce" : "Choisir un fichier CSV");
-            if (camera != null) intent.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camera});
+            web.loadUrl(HOST + "index.html");
         }
-
-        try {
-            startActivityForResult(intent, REQ_PICK);
-        } catch (Exception e) {
-            pendingPick = null;
-            callback.onReceiveValue(null);
-            Toast.makeText(this, "Aucune application ne peut ouvrir ce choix.", Toast.LENGTH_LONG).show();
-        }
-        return true;
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == REQ_PICK) {
-            if (pendingPick == null) return;
-            Uri[] result = null;
-            if (resultCode == RESULT_OK) {
-                if (data != null && data.getData() != null) {
-                    result = new Uri[]{data.getData()};
-                } else if (cameraFile != null && cameraFile.length() > 0) {
-                    result = new Uri[]{cameraUri};
-                }
-            }
-            pendingPick.onReceiveValue(result);
-            pendingPick = null;
-            return;
-        }
-        if (requestCode == REQ_SAVE) {
-            String content = pendingSaveContent;
-            pendingSaveContent = null;
-            if (resultCode == RESULT_OK && data != null && data.getData() != null && content != null) {
-                try (OutputStream out = getContentResolver().openOutputStream(data.getData())) {
-                    if (out == null) throw new IOException("no stream");
-                    out.write(content.getBytes(StandardCharsets.UTF_8));
-                    Toast.makeText(this, "Fichier enregistré.", Toast.LENGTH_SHORT).show();
-                } catch (Exception e) {
-                    Toast.makeText(this, "Le fichier n'a pas pu être enregistré.", Toast.LENGTH_LONG).show();
-                }
-            }
-            return;
-        }
-        super.onActivityResult(requestCode, resultCode, data);
-    }
-
-    /** Called from the page: window.AndroidBridge.saveFile(name, text). */
-    public class Bridge {
-        @JavascriptInterface
-        public void saveFile(String name, String content) {
-            runOnUiThread(() -> {
-                pendingSaveContent = content;
-                Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                create.addCategory(Intent.CATEGORY_OPENABLE);
-                create.setType("text/csv");
-                create.putExtra(Intent.EXTRA_TITLE, name);
-                try {
-                    startActivityForResult(create, REQ_SAVE);
-                } catch (Exception e) {
-                    pendingSaveContent = null;
-                    Toast.makeText(MainActivity.this, "Enregistrement impossible sur ce téléphone.", Toast.LENGTH_LONG).show();
-                }
-            });
-        }
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
-        else super.onBackPressed();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (web != null) web.saveState(out);
+        web.saveState(out);
+        if (cameraUri != null) out.putString("cameraUri", cameraUri.toString());
+    }
+
+    // ---------- appareil photo ----------
+    private void startCamera() {
+        // Le manifeste ne déclare pas CAMERA : l'appareil photo du téléphone peut donc être lancé sans autorisation.
+        launchCamera();
+    }
+
+    private void launchCamera() {
+        try {
+            File dir = new File(getCacheDir(), "photos");
+            if (!dir.exists()) dir.mkdirs();
+            File[] old = dir.listFiles();
+            if (old != null) for (File f : old) f.delete();
+            String name = "photo_" + System.currentTimeMillis() + ".jpg";
+            File out = new File(dir, name);
+            out.createNewFile();
+            cameraUri = FileProvider.getUriForFile(this, getPackageName() + ".files", out);
+
+            Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
+            i.setClipData(ClipData.newRawUri("photo", cameraUri));
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i, REQ_CAMERA);
+        } catch (ActivityNotFoundException e) {
+            toast("Aucune application appareil photo trouvée");
+            finishChooser(null);
+        } catch (Exception e) {
+            toast("Erreur appareil photo : " + e.getMessage());
+            finishChooser(null);
+        }
+    }
+
+    private void startGallery() {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.setType("image/*");
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(Intent.createChooser(i, "Choisir une photo"), REQ_GALLERY);
+        } catch (Exception e) {
+            toast("Aucune galerie trouvée");
+            finishChooser(null);
+        }
+    }
+
+    private void startFilePicker() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try {
+            startActivityForResult(i, REQ_FILE);
+        } catch (Exception e) {
+            toast("Impossible d'ouvrir le sélecteur de fichiers");
+            finishChooser(null);
+        }
     }
 
     @Override
-    protected void onDestroy() {
-        if (web != null) {
-            web.destroy();
-            web = null;
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == REQ_PERM_CAMERA) {
+            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) launchCamera();
+            else {
+                toast("Autorisez l'appareil photo dans les paramètres du téléphone");
+                finishChooser(null);
+            }
         }
-        super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code == REQ_CAMERA) {
+            File f = cameraUri == null ? null : new File(new File(getCacheDir(), "photos"), cameraUri.getLastPathSegment());
+            if (result == RESULT_OK && f != null && f.length() > 0) finishChooser(new Uri[]{cameraUri});
+            else finishChooser(null);
+        } else if (code == REQ_GALLERY || code == REQ_FILE) {
+            Uri u = (result == RESULT_OK && data != null) ? data.getData() : null;
+            finishChooser(u == null ? null : new Uri[]{u});
+        } else if (code == REQ_SAVE) {
+            boolean ok = false;
+            if (result == RESULT_OK && data != null && data.getData() != null && pendingSave != null) {
+                try (OutputStream os = getContentResolver().openOutputStream(data.getData())) {
+                    os.write(pendingSave.getBytes(StandardCharsets.UTF_8));
+                    ok = true;
+                } catch (Exception e) {
+                    toast("Erreur d'écriture : " + e.getMessage());
+                }
+            }
+            pendingSave = null;
+            web.evaluateJavascript("window.onFileSaved && window.onFileSaved(" + ok + ")", null);
+        }
+    }
+
+    private void finishChooser(Uri[] uris) {
+        if (pendingCallback != null) {
+            pendingCallback.onReceiveValue(uris);
+            pendingCallback = null;
+        }
+    }
+
+    private void toast(String m) {
+        Toast.makeText(this, m, Toast.LENGTH_LONG).show();
+    }
+
+    // ---------- bouton retour ----------
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("window.goBack ? window.goBack() : false", value -> {
+            if (!"true".equals(value)) MainActivity.super.onBackPressed();
+        });
+    }
+
+    // ---------- pont JavaScript ----------
+    class Bridge {
+        @JavascriptInterface
+        public void saveFile(String name, String content) {
+            runOnUiThread(() -> {
+                pendingSave = content;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/json");
+                i.putExtra(Intent.EXTRA_TITLE, name);
+                try {
+                    startActivityForResult(i, REQ_SAVE);
+                } catch (Exception e) {
+                    pendingSave = null;
+                    toast("Impossible d'enregistrer le fichier");
+                }
+            });
+        }
     }
 }
