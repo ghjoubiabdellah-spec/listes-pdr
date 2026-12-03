@@ -52,7 +52,9 @@ svg{display:block}
 .cathead{display:flex;align-items:center;gap:10px;padding:14px 16px 10px;color:var(--accent);font-size:17px;border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:1}
 .cathead svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 .cathead .k{color:var(--sub);font-size:14px;margin-left:auto}
-.irow{display:flex;align-items:stretch;min-height:76px;border-bottom:1px solid var(--line)}
+.irow{position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
+.irow .slide{display:flex;align-items:stretch;min-height:76px;background:var(--bg);position:relative;z-index:1;transition:transform .2s ease;touch-action:pan-y}
+.swdel{position:absolute;left:0;top:0;bottom:0;width:110px;background:var(--danger);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:500}
 .irow .main{flex:1;display:flex;align-items:center;min-width:0;padding:8px 8px 8px 16px;gap:14px}
 .irow .main:active{background:#ffffff0a}
 .thumb{width:92px;height:68px;border-radius:2px;object-fit:cover;flex:none;background:#2c2e33}
@@ -65,8 +67,7 @@ svg{display:block}
 .irow .edit{width:72px;flex:none;display:flex;align-items:center;justify-content:center;background:#26282c;color:var(--accent)}
 .irow .edit:active{background:#303237}
 .irow .edit svg{width:28px;height:28px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linejoin:round}
-.irow.done .nm{text-decoration:line-through;color:var(--sub)}
-.irow.done .thumb{opacity:.45}
+.irow.done .nm{text-decoration:line-through;text-decoration-color:#e5392c;text-decoration-thickness:2.5px}
 .donehead{display:flex;align-items:center;justify-content:space-between;padding:16px;color:var(--sub);border-bottom:1px solid var(--line);font-size:15px}
 .donehead button{color:var(--accent);font-size:15px}
 .filterbar{display:flex;align-items:center;gap:8px;padding:8px 16px;background:#1b2a33;color:var(--accent);font-size:15px;flex:none}
@@ -280,7 +281,7 @@ const del = (store, id) => tx(store, "readwrite", t => { t.objectStore(store).de
 const S = {
   lists: [], items: [], log: [],
   stack: ["lists"], curList: null,
-  showDone: {}, filterCat: null, mode: "all", // all | fav | hist
+  hideDone: {}, filterCat: null, mode: "all", // all | fav | hist
   edit: null, editIsNew: false, editPhoto: undefined
 };
 const COLORS = ["#1e9be0","#e5392c","#2fb35a","#f39c12","#8e5bd6","#e84393","#16a8a0","#7f8c8d"];
@@ -352,7 +353,7 @@ function itemRow(i, sub){
   const q = (i.qty ?? null) !== null ? ` <span class="q">(${i.qty})</span>` : "";
   const star = i.star ? `<span class="star">★</span>` : "";
   const note = sub ? `<div class="srow-list">${esc(sub)}</div>` : (i.note ? `<div class="note">${esc(i.note)}</div>` : "");
-  return `<div class="irow${i.checked ? " done" : ""}"><div class="main" data-act="toggleCheck" data-id="${i.id}">${thumbHTML(i)}<div style="min-width:0"><div class="nm">${esc(i.name)}${q}${star}</div>${note}</div></div><button class="edit" data-act="editItem" data-id="${i.id}">${pencil}</button></div>`;
+  return `<div class="irow${i.checked ? " done" : ""}"><button class="swdel" data-act="swipeDel" data-id="${i.id}">Supprimer</button><div class="slide"><div class="main" data-dbl="${i.id}">${thumbHTML(i)}<div style="min-width:0"><div class="nm">${esc(i.name)}${q}${star}</div>${note}</div></div><button class="edit" data-act="editItem" data-id="${i.id}">${pencil}</button></div></div>`;
 }
 function renderList(){
   const l = curList(); if(!l) return;
@@ -360,8 +361,8 @@ function renderList(){
   const left = all.filter(i => !i.checked).length;
   $("listTitle").textContent = l.name;
   $("listSub").textContent = `${left} sur ${all.length} restants`;
-  const showDone = !!S.showDone[l.id];
-  $("btnEye").classList.toggle("on", showDone);
+  const hideDone = !!S.hideDone[l.id];
+  $("btnEye").classList.toggle("on", hideDone);
   $("btnFav").classList.toggle("on", S.mode === "fav");
   $("btnHist").classList.toggle("on", S.mode === "hist");
   $("btnFilter").classList.toggle("on", !!S.filterCat);
@@ -382,7 +383,7 @@ function renderList(){
   let items = all;
   if(S.mode === "fav") items = items.filter(i => i.star);
   if(S.filterCat) items = items.filter(i => (i.cat || NOCAT) === S.filterCat);
-  const open = items.filter(i => !i.checked), done = items.filter(i => i.checked);
+  const open = hideDone ? items.filter(i => !i.checked) : items;
   const groups = {};
   open.forEach(i => (groups[i.cat || NOCAT] ??= []).push(i));
   const cats = Object.keys(groups).sort((a,b) => a === NOCAT ? 1 : b === NOCAT ? -1 : coll.compare(a,b));
@@ -392,10 +393,8 @@ function renderList(){
     const g = groups[c].sort((a,b) => coll.compare(a.name, b.name));
     h += `<div class="cathead">${layers}<span>${esc(c)}</span><span class="k">${g.length}</span></div>` + g.map(i => itemRow(i)).join("");
   }
-  if(done.length){
-    h += `<div class="donehead"><span>${done.length} article${done.length>1?"s":""} coché${done.length>1?"s":""}</span><span style="display:flex;gap:18px"><button data-act="toggleEye">${showDone ? "Masquer" : "Afficher"}</button><button data-act="uncheckAll">Tout décocher</button></span></div>`;
-    if(showDone) h += done.sort((a,b) => (b.checkedAt||0) - (a.checkedAt||0)).map(i => itemRow(i)).join("");
-  }
+  const nDone = items.filter(i => i.checked).length;
+  if(hideDone && nDone) h += `<div class="donehead"><span>${nDone} pièce${nDone>1?"s":""} barrée${nDone>1?"s":""} masquée${nDone>1?"s":""}</span><button data-act="toggleEye">Afficher</button></div>`;
   if(!items.length) h = `<div class="empty">${S.mode === "fav" ? "Aucun favori. Touchez l'étoile d'un article pour l'ajouter ici." : S.filterCat ? "Aucun article dans cette catégorie." : "Liste vide.<br>Touchez <b>Ajouter un article</b>."}</div>`;
   box.innerHTML = h;
 }
@@ -718,6 +717,47 @@ $("fileImport").addEventListener("change", async ev => {
   done();
 });
 
+/* ---------- gestes : double tap = barrer, glisser à droite = supprimer ---------- */
+const SW = 110;
+let sw = null, swipeEnd = 0, lastTap = {id:null, t:0};
+function closeSwipe(except){
+  document.querySelectorAll(".irow .slide.open").forEach(sl => { if(sl !== except){ sl.classList.remove("open"); sl.style.transform = ""; } });
+}
+document.addEventListener("pointerdown", e => {
+  const sl = e.target.closest(".irow .slide");
+  if(!sl){ if(!e.target.closest(".swdel")) closeSwipe(); return; }
+  closeSwipe(sl);
+  sw = {sl, x:e.clientX, y:e.clientY, dx:0, on:false, base: sl.classList.contains("open") ? SW : 0};
+}, {passive:true});
+document.addEventListener("pointermove", e => {
+  if(!sw) return;
+  const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+  if(!sw.on){
+    if(Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5){ sw.on = true; sw.sl.style.transition = "none"; }
+    else if(Math.abs(dy) > 12){ sw = null; return; }
+  }
+  if(sw.on){ sw.dx = dx; sw.sl.style.transform = `translateX(${Math.max(0, Math.min(SW + 30, sw.base + dx))}px)`; }
+}, {passive:true});
+function endSwipe(){
+  if(sw && sw.on){
+    const open = sw.base + sw.dx > SW / 2;
+    sw.sl.style.transition = ""; sw.sl.style.transform = open ? `translateX(${SW}px)` : "";
+    sw.sl.classList.toggle("open", open);
+    swipeEnd = Date.now();
+  } else if(sw && sw.base){ sw.sl.classList.remove("open"); sw.sl.style.transform = ""; swipeEnd = Date.now(); }
+  sw = null;
+}
+document.addEventListener("pointerup", endSwipe);
+document.addEventListener("pointercancel", endSwipe);
+document.addEventListener("click", e => {
+  if(Date.now() - swipeEnd < 350){ if(!e.target.closest(".swdel")){ e.stopPropagation(); e.preventDefault(); } return; }
+  const m = e.target.closest("[data-dbl]");
+  if(!m) return;
+  const id = m.dataset.dbl, now = Date.now();
+  if(lastTap.id === id && now - lastTap.t < 400){ lastTap = {id:null, t:0}; toggleCheck(id); }
+  else lastTap = {id, t:now};
+}, true);
+
 /* ---------- routage des clics ---------- */
 const ACT = {
   tabLists(){ S.stack = ["lists"]; renderLists(); show("lists"); },
@@ -730,12 +770,21 @@ const ACT = {
   listMenu,
   toggleFav(){ S.mode = S.mode === "fav" ? "all" : "fav"; renderList(); },
   toggleHist(){ S.mode = S.mode === "hist" ? "all" : "hist"; renderList(); },
-  toggleEye(){ S.showDone[S.curList] = !S.showDone[S.curList]; try{ localStorage.setItem("showDone", JSON.stringify(S.showDone)); }catch(e){} renderList(); },
+  toggleEye(){ S.hideDone[S.curList] = !S.hideDone[S.curList]; try{ localStorage.setItem("hideDone", JSON.stringify(S.hideDone)); }catch(e){} toast(S.hideDone[S.curList] ? "Pièces barrées masquées" : "Pièces barrées affichées"); renderList(); },
   filter: filterMenu,
   clearFilter(){ S.filterCat = null; renderList(); },
   uncheckAll: async () => { await uncheckAll(S.curList); renderList(); },
   addItem(){ openEditor({id:uid(), listId:S.curList, name:"", note:"", cat:S.filterCat && S.filterCat !== NOCAT ? S.filterCat : "", qty:null, star:false, checked:false, created:Date.now()}, true); },
-  toggleCheck(el){ toggleCheck(el.dataset.id); },
+  async swipeDel(el){
+    const i = S.items.find(x => x.id === el.dataset.id);
+    if(!i){ closeSwipe(); return; }
+    if(!await confirmBox(`Supprimer ${i.name} ?`, "Cette pièce sera supprimée définitivement.", "Supprimer")){ closeSwipe(); return; }
+    await del("items", i.id); await del("photos", i.id);
+    S.items = S.items.filter(x => x.id !== i.id);
+    addLog(i, "supprimé");
+    const v = S.stack[S.stack.length-1];
+    if(v === "list") renderList(); else if(v === "search") renderSearch();
+  },
   editItem(el){ const i = S.items.find(x => x.id === el.dataset.id); if(i) openEditor(i, false); else toast("Article supprimé"); },
   saveItem, deleteItem, photoMenu, pickCat,
   toggleStar(){ S.edit.star = !S.edit.star; fillEditor(); },
@@ -816,7 +865,7 @@ async function loadAll(){
   S.log = await getAll("log");
 }
 (async () => {
-  try{ S.showDone = JSON.parse(localStorage.getItem("showDone") || "{}") || {}; }catch(e){}
+  try{ S.hideDone = JSON.parse(localStorage.getItem("hideDone") || "{}") || {}; }catch(e){}
   try{
     await openDB();
     try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
