@@ -49,15 +49,23 @@ svg{display:block}
 .addbtn{flex:1;height:44px;border-radius:6px;background:#1b1c1f;display:flex;align-items:center;justify-content:center;gap:8px;font-size:17px}
 .addbtn:active{background:#141517}
 .addbtn svg{width:22px;height:22px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round}
-.cathead{display:flex;align-items:center;gap:10px;padding:14px 16px 10px;color:var(--accent);font-size:17px;border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:1}
+.cathead{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;color:var(--accent);font-size:17px;border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:1}
 .cathead svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 .cathead .k{color:var(--sub);font-size:14px;margin-left:auto}
 .irow{position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
 .irow .slide{display:flex;align-items:stretch;min-height:76px;background:var(--bg);position:relative;z-index:1;transition:transform .2s ease;touch-action:pan-y}
-.swdel{position:absolute;left:0;top:0;bottom:0;width:110px;background:var(--danger);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:500}
+.swbtns{position:absolute;left:0;top:0;bottom:0;display:flex}
+.swbtns button{width:100px;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:500}
+.swcopy{background:#1e9be0}
+.swdel{background:var(--danger)}
+.cathead.fold{cursor:pointer}
+.cathead.fold:active{background:#ffffff0a}
+.cathead .arr{width:18px;color:var(--accent);font-size:14px;transition:transform .15s}
+.cathead.open .arr{transform:rotate(90deg)}
+.copybtn{display:block;margin:36px auto 0;color:var(--accent);font-size:17px;padding:12px 24px;border:1px solid var(--accent);border-radius:8px}
 .irow .main{flex:1;display:flex;align-items:center;min-width:0;padding:8px 8px 8px 16px;gap:14px}
 .irow .main:active{background:#ffffff0a}
-.thumb{width:92px;height:68px;border-radius:2px;object-fit:cover;flex:none;background:#2c2e33}
+.thumb{-webkit-user-drag:none;user-select:none;pointer-events:none;width:92px;height:68px;border-radius:2px;object-fit:cover;flex:none;background:#2c2e33}
 .thumb.ph{display:flex;align-items:center;justify-content:center;color:#555}
 .thumb.ph svg{width:28px;height:28px;stroke:currentColor;fill:none;stroke-width:1.6}
 .irow .nm{font-size:18px;overflow:hidden;text-overflow:ellipsis;word-break:break-word}
@@ -225,6 +233,7 @@ svg{display:block}
         <div class="ft" data-act="editQty"><div class="fl">Quantité</div><div class="fv" id="eQty"></div></div>
         <div class="stepper"><button data-act="qtyMinus">−</button><button data-act="qtyPlus">+</button></div>
       </div>
+      <button class="copybtn hidden" id="eCopy" data-act="editorCopy">Copier vers une autre liste</button>
       <button class="delbtn hidden" id="eDelete" data-act="deleteItem">Supprimer l'article</button>
     </div>
   </section>
@@ -283,7 +292,7 @@ const del = (store, id) => tx(store, "readwrite", t => { t.objectStore(store).de
 const S = {
   lists: [], items: [], log: [],
   stack: ["lists"], curList: null,
-  hideDone: {}, filterCat: null, mode: "all", // all | fav | hist
+  hideDone: {}, openCats: {}, filterCat: null, mode: "all", // all | fav | hist
   edit: null, editIsNew: false, editPhoto: undefined
 };
 const COLORS = ["#1e9be0","#e5392c","#2fb35a","#f39c12","#8e5bd6","#e84393","#16a8a0","#7f8c8d"];
@@ -355,7 +364,7 @@ function itemRow(i, sub){
   const q = (i.qty ?? null) !== null ? ` <span class="q">(${i.qty})</span>` : "";
   const star = i.star ? `<span class="star">★</span>` : "";
   const note = sub ? `<div class="srow-list">${esc(sub)}</div>` : (i.note ? `<div class="note">${esc(i.note)}</div>` : "");
-  return `<div class="irow${i.checked ? " done" : ""}"><button class="swdel" data-act="swipeDel" data-id="${i.id}">Supprimer</button><div class="slide"><div class="main" data-dbl="${i.id}">${thumbHTML(i)}<div style="min-width:0"><div class="nm">${esc(i.name)}${q}${star}</div>${note}</div></div><button class="edit" data-act="editItem" data-id="${i.id}">${pencil}</button></div></div>`;
+  return `<div class="irow${i.checked ? " done" : ""}"><div class="swbtns"><button class="swcopy" data-act="swipeCopy" data-id="${i.id}">Copier</button><button class="swdel" data-act="swipeDel" data-id="${i.id}">Supprimer</button></div><div class="slide"><div class="main" data-dbl="${i.id}">${thumbHTML(i)}<div style="min-width:0"><div class="nm">${esc(i.name)}${q}${star}</div>${note}</div></div><button class="edit" data-act="editItem" data-id="${i.id}">${pencil}</button></div></div>`;
 }
 function renderList(){
   const l = curList(); if(!l) return;
@@ -388,12 +397,20 @@ function renderList(){
   const open = hideDone ? items.filter(i => !i.checked) : items;
   const groups = {};
   open.forEach(i => (groups[i.cat || NOCAT] ??= []).push(i));
-  const cats = Object.keys(groups).sort((a,b) => a === NOCAT ? 1 : b === NOCAT ? -1 : coll.compare(a,b));
+  const cats = Object.keys(groups).sort(catOrder(l.id));
   let h = "";
   if(S.mode === "fav") h += `<div class="filterbar">★ Favoris seulement</div>`;
+  // catégories repliées : seulement si la liste a de vraies catégories, hors favoris / filtre
+  const foldable = !(cats.length === 1 && cats[0] === NOCAT) && S.mode === "all" && !S.filterCat;
+  const opened = S.openCats[l.id] || (S.openCats[l.id] = new Set());
   for(const c of cats){
-    const g = groups[c].sort((a,b) => coll.compare(a.name, b.name));
-    h += `<div class="cathead">${layers}<span>${esc(c)}</span><span class="k">${g.length}</span></div>` + g.map(i => itemRow(i)).join("");
+    const g = groups[c].sort(itemOrder);
+    if(foldable){
+      const isOpen = opened.has(c);
+      h += `<div class="cathead fold${isOpen ? " open" : ""}" data-act="toggleCat" data-cat="${esc(c)}"><span class="arr">▶</span>${layers}<span>${esc(c)}</span><span class="k">${g.length}</span></div>` + (isOpen ? g.map(i => itemRow(i)).join("") : "");
+    } else {
+      h += `<div class="cathead">${layers}<span>${esc(c)}</span><span class="k">${g.length}</span></div>` + g.map(i => itemRow(i)).join("");
+    }
   }
   const nDone = items.filter(i => i.checked).length;
   if(hideDone && nDone) h += `<div class="donehead"><span>${nDone} pièce${nDone>1?"s":""} barrée${nDone>1?"s":""} masquée${nDone>1?"s":""}</span><button data-act="toggleEye">Afficher</button></div>`;
@@ -420,6 +437,7 @@ function openEditor(item, isNew){
   $("eName").value = item.name || "";
   $("eNote").value = item.note || "";
   $("eDelete").classList.toggle("hidden", isNew);
+  $("eCopy").classList.toggle("hidden", isNew);
   fillEditor();
   go("item");
   if(isNew) setTimeout(() => $("eName").focus(), 250);
@@ -447,6 +465,8 @@ async function saveItem(){
   e.note = $("eNote").value.trim();
   if(!e.name){ toast("Donnez un nom à l'article"); $("eName").focus(); return; }
   e.updated = Date.now();
+  if(e.pos == null) e.pos = Date.now();
+  { const l = S.lists.find(x => x.id === e.listId); if(l && e.cat && !(l.cats || []).includes(e.cat)){ l.cats = [...(l.cats || []), e.cat]; await put("lists", l); } }
   if(S.editPhoto !== undefined){
     if(S.editPhoto){ e.thumb = S.editPhoto.thumb; e.hasPhoto = true; await put("photos", {id:e.id, data:S.editPhoto.data}); }
     else { e.thumb = null; e.hasPhoto = false; await del("photos", e.id); }
@@ -455,6 +475,7 @@ async function saveItem(){
   const idx = S.items.findIndex(i => i.id === e.id);
   if(idx >= 0) S.items[idx] = e; else S.items.push(e);
   addLog(e, S.editIsNew ? "ajouté" : "modifié");
+  if(S.openCats[e.listId]) S.openCats[e.listId].add(e.cat || NOCAT);
   goBack();
   if(S.stack[S.stack.length-1] === "list") renderList();
 }
@@ -575,11 +596,30 @@ function colorBox(cur){
 }
 
 /* ---------- catégories ---------- */
+/* ordre : catégories selon list.cats, pièces selon pos (ordre AnyList / ordre d'ajout) */
+function catOrder(listId){
+  const l = S.lists.find(x => x.id === listId);
+  const ord = (l && l.cats) || [];
+  return (a, b) => {
+    if(a === NOCAT) return b === NOCAT ? 0 : 1;
+    if(b === NOCAT) return -1;
+    const ia = ord.indexOf(a), ib = ord.indexOf(b);
+    if(ia >= 0 && ib >= 0) return ia - ib;
+    if(ia >= 0) return -1;
+    if(ib >= 0) return 1;
+    return coll.compare(a, b);
+  };
+}
+function itemOrder(a, b){
+  const pa = a.pos ?? Infinity, pb = b.pos ?? Infinity;
+  if(pa !== pb) return pa < pb ? -1 : 1;
+  return coll.compare(a.name, b.name);
+}
 function catsOf(listId){
   const set = new Set(S.items.filter(i => i.listId === listId && i.cat).map(i => i.cat));
   const l = S.lists.find(x => x.id === listId);
   (l && l.cats || []).forEach(c => set.add(c));
-  return [...set].sort(coll.compare);
+  return [...set].sort(catOrder(listId));
 }
 function pickCat(){
   const cur = S.edit.cat || NOCAT;
@@ -638,9 +678,14 @@ async function newList(){
   const l = {id:uid(), name:n, color:COLORS[S.lists.length % COLORS.length], order:Date.now(), cats:[]};
   await put("lists", l); S.lists.push(l); renderLists();
 }
-function listRowMenu(id){
+function listRowMenu(id, inList){
   const l = S.lists.find(x => x.id === id); if(!l) return;
+  const foldOpts = inList ? [
+    {k:"unfold", t:"Tout déplier", i:`<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>`},
+    {k:"fold", t:"Tout replier", i:`<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`}
+  ] : [];
   sheet(l.name, [
+    ...foldOpts,
     {k:"ren", t:"Renommer", i:pencil},
     {k:"col", t:"Changer la couleur", i:`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>`},
     {k:"unc", t:"Tout décocher", i:`<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>`},
@@ -649,6 +694,8 @@ function listRowMenu(id){
     if(k === "ren"){ const n = await promptBox("Renommer la liste", l.name, "Renommer"); if(n){ l.name = n; await put("lists", l); } }
     if(k === "col"){ const c = await colorBox(l.color); if(c){ l.color = c; await put("lists", l); } }
     if(k === "unc") await uncheckAll(l.id);
+    if(k === "unfold"){ S.openCats[l.id] = new Set([...catsOf(l.id), NOCAT]); }
+    if(k === "fold"){ S.openCats[l.id] = new Set(); }
     if(k === "del"){
       const n = S.items.filter(i => i.listId === l.id).length;
       if(!await confirmBox("Supprimer la liste ?", `« ${l.name} » et ses ${n} article(s) seront supprimés définitivement.`, "Supprimer")) return;
@@ -683,7 +730,7 @@ function filterMenu(){
     S.filterCat = k === "__all" ? null : k; renderList();
   });
 }
-function listMenu(){ listRowMenu(S.curList); }
+function listMenu(){ listRowMenu(S.curList, true); }
 
 /* ---------- sauvegarde ---------- */
 async function exportData(){
@@ -719,15 +766,38 @@ $("fileImport").addEventListener("change", async ev => {
   done();
 });
 
+/* ---------- copier une pièce vers une autre liste ---------- */
+function copyItem(id){
+  const src = S.items.find(x => x.id === id);
+  if(!src){ toast("Pièce introuvable (enregistrez-la d'abord)"); return; }
+  const others = S.lists.filter(l => l.id !== src.listId).sort((a,b) => (a.order ?? 0) - (b.order ?? 0));
+  if(!others.length){ toast("Créez d'abord une autre liste"); return; }
+  sheet("Copier vers quelle liste ?", others.map(l => ({k:l.id, t:l.name, i:`<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>`})), async lid => {
+    const target = S.lists.find(l => l.id === lid);
+    if(S.items.some(i => i.listId === lid && normName(i.name) === normName(src.name))){
+      if(!await confirmBox("Déjà présente", `« ${src.name} » est déjà dans ${target.name}. Copier quand même ?`, "Copier")) return;
+    }
+    const c = {...src, id:uid(), listId:lid, checked:false, checkedAt:null, created:Date.now(), updated:Date.now(), pos:Date.now()};
+    delete c.anylistPhoto;
+    if(src.hasPhoto){ const p = await getOne("photos", src.id); if(p) await put("photos", {id:c.id, data:p.data}); else { c.hasPhoto = false; } }
+    await put("items", c); S.items.push(c);
+    if(c.cat && target){ target.cats = [...new Set([...(target.cats || []), c.cat])]; await put("lists", target); }
+    addLog(c, "copié");
+    toast(`Copié dans ${target.name}`);
+    const v = S.stack[S.stack.length-1];
+    if(v === "list") renderList(); else if(v === "lists") renderLists();
+  });
+}
+
 /* ---------- gestes : double tap = barrer, glisser à droite = supprimer ---------- */
-const SW = 110;
+const SW = 200;
 let sw = null, swipeEnd = 0, lastTap = {id:null, t:0};
 function closeSwipe(except){
   document.querySelectorAll(".irow .slide.open").forEach(sl => { if(sl !== except){ sl.classList.remove("open"); sl.style.transform = ""; } });
 }
 document.addEventListener("pointerdown", e => {
   const sl = e.target.closest(".irow .slide");
-  if(!sl){ if(!e.target.closest(".swdel")) closeSwipe(); return; }
+  if(!sl){ if(!e.target.closest(".swbtns")) closeSwipe(); return; }
   closeSwipe(sl);
   sw = {sl, x:e.clientX, y:e.clientY, dx:0, on:false, base: sl.classList.contains("open") ? SW : 0};
 }, {passive:true});
@@ -752,7 +822,7 @@ function endSwipe(){
 document.addEventListener("pointerup", endSwipe);
 document.addEventListener("pointercancel", endSwipe);
 document.addEventListener("click", e => {
-  if(Date.now() - swipeEnd < 350){ if(!e.target.closest(".swdel")){ e.stopPropagation(); e.preventDefault(); } return; }
+  if(Date.now() - swipeEnd < 350){ if(!e.target.closest(".swbtns")){ e.stopPropagation(); e.preventDefault(); } return; }
   const m = e.target.closest("[data-dbl]");
   if(!m) return;
   const id = m.dataset.dbl, now = Date.now();
@@ -775,24 +845,37 @@ $("fileAnylist").addEventListener("change", async ev => {
   try{ data = JSON.parse(await f.text()); }catch(e){ toast("Fichier invalide"); return; }
   if(!data || data.app !== "anylist-import" || !Array.isArray(data.lists)){ toast("Ce n'est pas un fichier d'import AnyList"); return; }
   const total = data.lists.reduce((n, l) => n + l.items.length, 0);
-  if(!await confirmBox("Importer depuis AnyList ?", `${data.lists.length} liste(s), ${total} pièce(s). Les pièces déjà présentes (même nom) sont ignorées. Les photos seront ensuite téléchargées.`, "Importer")) return;
+  if(!await confirmBox("Importer depuis AnyList ?", `${data.lists.length} liste(s), ${total} pièce(s). Les pièces déjà présentes (même nom) ne sont pas ajoutées en double mais remises dans l'ordre AnyList. Les photos manquantes seront ensuite téléchargées.`, "Importer")) return;
   const done = progress("Ajout des pièces…");
   let added = 0, skipped = 0;
   try{
     for(const al of data.lists){
       let l = S.lists.find(x => normName(x.name) === normName(al.name));
       if(!l){ l = {id:uid(), name:al.name, color:COLORS[S.lists.length % COLORS.length], order:Date.now(), cats:[]}; await put("lists", l); S.lists.push(l); }
-      const have = new Set(S.items.filter(i => i.listId === l.id).map(i => normName(i.name)));
+      // ordre des catégories AnyList, puis les autres catégories déjà présentes
+      const alCats = [];
+      al.items.forEach(ai => { const c = (!ai.cat || /^(other|uncategorized items)$/i.test(ai.cat)) ? "" : ai.cat; if(c && !alCats.includes(c)) alCats.push(c); });
+      l.cats = [...alCats, ...(l.cats || []).filter(c => !alCats.includes(c))];
+      await put("lists", l);
+      // pièces déjà présentes : on les remet dans l'ordre AnyList (même nom, dans l'ordre)
+      const existing = {};
+      S.items.filter(i => i.listId === l.id).sort(itemOrder).forEach(i => (existing[normName(i.name)] ??= []).push(i));
+      const reordered = [];
       const news = [];
-      for(const ai of al.items){
-        if(!ai.name || have.has(normName(ai.name))){ skipped++; continue; }
+      for(let k = 0; k < al.items.length; k++){
+        const ai = al.items[k];
+        const ex = ai.name && existing[normName(ai.name)];
+        if(!ai.name || (ex && ex.length)){
+          if(ex && ex.length){ const it = ex.shift(); it.pos = k; reordered.push(it); }
+          skipped++; continue;
+        }
         const cat = (!ai.cat || /^(other|uncategorized items)$/i.test(ai.cat)) ? "" : ai.cat;
         const q = parseInt(ai.qty, 10);
-        news.push({id:uid(), listId:l.id, name:ai.name, note:ai.note || "", cat, qty:isNaN(q) ? null : q, star:false,
+        news.push({id:uid(), listId:l.id, name:ai.name, note:ai.note || "", cat, qty:isNaN(q) ? null : q, star:false, pos:k,
           checked:!!ai.checked, checkedAt:ai.checked ? Date.now() : null, created:Date.now(), updated:Date.now(),
           anylistPhoto: /^[0-9a-f]{16,64}$/i.test(ai.photo || "") ? ai.photo : null});
       }
-      await tx("items", "readwrite", t => news.forEach(i => t.objectStore("items").put(i)));
+      await tx("items", "readwrite", t => [...news, ...reordered].forEach(i => t.objectStore("items").put(i)));
       S.items.push(...news); added += news.length;
     }
   }catch(e){ done(); toast("Erreur : " + e.message); return; }
@@ -840,7 +923,7 @@ const ACT = {
   back(){ goBack(); },
   openSearch(){ go("search"); $("searchInput").value = ""; renderSearch(); setTimeout(() => $("searchInput").focus(), 100); },
   newList,
-  openList(el){ S.curList = el.dataset.id; S.mode = "all"; S.filterCat = null; renderList(); go("list"); $("itemsBox").scrollTop = 0; },
+  openList(el){ S.curList = el.dataset.id; S.mode = "all"; S.filterCat = null; S.openCats[el.dataset.id] = new Set(); renderList(); go("list"); $("itemsBox").scrollTop = 0; },
   listRowMenu(el, ev){ ev.stopPropagation(); listRowMenu(el.dataset.id); },
   listMenu,
   toggleFav(){ S.mode = S.mode === "fav" ? "all" : "fav"; renderList(); },
@@ -850,6 +933,14 @@ const ACT = {
   clearFilter(){ S.filterCat = null; renderList(); },
   uncheckAll: async () => { await uncheckAll(S.curList); renderList(); },
   addItem(){ openEditor({id:uid(), listId:S.curList, name:"", note:"", cat:S.filterCat && S.filterCat !== NOCAT ? S.filterCat : "", qty:null, star:false, checked:false, created:Date.now()}, true); },
+  toggleCat(el){
+    const set = S.openCats[S.curList] || (S.openCats[S.curList] = new Set());
+    const c = el.dataset.cat;
+    if(set.has(c)) set.delete(c); else set.add(c);
+    renderList();
+  },
+  swipeCopy(el){ closeSwipe(); copyItem(el.dataset.id); },
+  editorCopy(){ if(S.edit) copyItem(S.edit.id); },
   async swipeDel(el){
     const i = S.items.find(x => x.id === el.dataset.id);
     if(!i){ closeSwipe(); return; }
