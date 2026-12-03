@@ -162,6 +162,7 @@ svg{display:block}
     <div class="scroll">
       <button class="setrow" data-act="exportData"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg><div><div class="t">Exporter une sauvegarde</div><div class="d">Enregistre toutes les listes, articles et photos dans un fichier</div></div></button>
       <button class="setrow" data-act="importData"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 19h16"/></svg><div><div class="t">Importer une sauvegarde</div><div class="d">Remplace les données actuelles par celles du fichier</div></div></button>
+      <button class="setrow" data-act="importAnylist"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg><div><div class="t">Importer depuis AnyList</div><div class="d">Ajoute les pièces AnyList et télécharge leurs photos (Wi-Fi conseillé)</div></div></button>
       <button class="setrow" data-act="manageCats"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg><div><div class="t">Catégories</div><div class="d">Renommer ou supprimer les catégories d'une liste</div></div></button>
       <div class="setrow" style="cursor:default"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><div><div class="t">Listes PDR</div><div class="d" id="aboutTxt">Version 1.0 — données enregistrées sur ce téléphone</div></div></div>
     </div>
@@ -232,6 +233,7 @@ svg{display:block}
 <input type="file" id="fileCam" accept="image/*" capture="environment" class="hidden">
 <input type="file" id="fileGal" accept="image/*" class="hidden">
 <input type="file" id="fileImport" accept="application/json,.json" class="hidden">
+<input type="file" id="fileAnylist" accept="application/json,.json" class="hidden">
 
 <script>
 "use strict";
@@ -758,6 +760,79 @@ document.addEventListener("click", e => {
   else lastTap = {id, t:now};
 }, true);
 
+/* ---------- import AnyList ---------- */
+const normName = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+function progress(msg){
+  let b = $("progressBox");
+  if(!b){ b = document.createElement("div"); b.className = "busy"; b.id = "progressBox"; b.style.flexDirection = "column"; b.style.gap = "10px"; b.style.textAlign = "center"; b.style.padding = "24px"; document.body.appendChild(b); }
+  b.innerHTML = msg;
+  return () => b.remove();
+}
+$("fileAnylist").addEventListener("change", async ev => {
+  const f = ev.target.files && ev.target.files[0]; ev.target.value = "";
+  if(!f) return;
+  let data;
+  try{ data = JSON.parse(await f.text()); }catch(e){ toast("Fichier invalide"); return; }
+  if(!data || data.app !== "anylist-import" || !Array.isArray(data.lists)){ toast("Ce n'est pas un fichier d'import AnyList"); return; }
+  const total = data.lists.reduce((n, l) => n + l.items.length, 0);
+  if(!await confirmBox("Importer depuis AnyList ?", `${data.lists.length} liste(s), ${total} pièce(s). Les pièces déjà présentes (même nom) sont ignorées. Les photos seront ensuite téléchargées.`, "Importer")) return;
+  const done = progress("Ajout des pièces…");
+  let added = 0, skipped = 0;
+  try{
+    for(const al of data.lists){
+      let l = S.lists.find(x => normName(x.name) === normName(al.name));
+      if(!l){ l = {id:uid(), name:al.name, color:COLORS[S.lists.length % COLORS.length], order:Date.now(), cats:[]}; await put("lists", l); S.lists.push(l); }
+      const have = new Set(S.items.filter(i => i.listId === l.id).map(i => normName(i.name)));
+      const news = [];
+      for(const ai of al.items){
+        if(!ai.name || have.has(normName(ai.name))){ skipped++; continue; }
+        const cat = (!ai.cat || /^(other|uncategorized items)$/i.test(ai.cat)) ? "" : ai.cat;
+        const q = parseInt(ai.qty, 10);
+        news.push({id:uid(), listId:l.id, name:ai.name, note:ai.note || "", cat, qty:isNaN(q) ? null : q, star:false,
+          checked:!!ai.checked, checkedAt:ai.checked ? Date.now() : null, created:Date.now(), updated:Date.now(),
+          anylistPhoto: /^[0-9a-f]{16,64}$/i.test(ai.photo || "") ? ai.photo : null});
+      }
+      await tx("items", "readwrite", t => news.forEach(i => t.objectStore("items").put(i)));
+      S.items.push(...news); added += news.length;
+    }
+  }catch(e){ done(); toast("Erreur : " + e.message); return; }
+  done();
+  renderLists();
+  toast(`${added} pièce(s) ajoutée(s), ${skipped} déjà présente(s)`);
+  await downloadAnylistPhotos();
+});
+async function downloadAnylistPhotos(){
+  const todo = S.items.filter(i => i.anylistPhoto && !i.hasPhoto);
+  if(!todo.length) return;
+  let n = 0, ok = 0, fail = 0, stop = false;
+  const done = progress("");
+  const show = () => { const b = $("progressBox"); if(b) b.innerHTML = `<div>Téléchargement des photos AnyList</div><div style="font-size:28px;font-weight:500">${n} / ${todo.length}</div><div style="color:#aaa;font-size:14px">${fail ? fail + " échec(s) — " : ""}gardez l'application ouverte</div><button style="margin-top:14px;color:#4fb3ea;font-size:16px" id="stopDl">Arrêter (reprendre plus tard)</button>`; const s = $("stopDl"); if(s) s.onclick = () => { stop = true; }; };
+  show();
+  let idx = 0;
+  async function worker(){
+    while(!stop && idx < todo.length){
+      const it = todo[idx++];
+      try{
+        const r = await fetch("/anylist-photo/" + it.anylistPhoto + ".jpg");
+        if(!r.ok) throw new Error(r.status);
+        const img = await loadImg(await r.blob());
+        const full = scaled(img, 1280, 0.82), thumb = scaled(img, 240, 0.7);
+        await put("photos", {id:it.id, data:full});
+        it.thumb = thumb; it.hasPhoto = true; delete it.anylistPhoto;
+        await put("items", it);
+        ok++;
+      }catch(e){ fail++; }
+      n++; show();
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  done();
+  if(S.stack[S.stack.length-1] === "list") renderList();
+  const left = S.items.filter(i => i.anylistPhoto && !i.hasPhoto).length;
+  if(left) toast(`${ok} photo(s) importée(s). ${left} restante(s) : relancez « Importer depuis AnyList » avec le même fichier pour reprendre.`, 6000);
+  else toast(`${ok} photo(s) importée(s)`, 4000);
+}
+
 /* ---------- routage des clics ---------- */
 const ACT = {
   tabLists(){ S.stack = ["lists"]; renderLists(); show("lists"); },
@@ -792,6 +867,7 @@ const ACT = {
   qtyPlus(){ S.edit.qty = (S.edit.qty ?? 0) + 1; fillEditor(); },
   async editQty(){ const v = await promptBox("Quantité", S.edit.qty ?? "", "OK", "numeric"); if(v === null) return; if(v === ""){ S.edit.qty = null; } else { const n = parseInt(v, 10); if(isNaN(n) || n < 0){ toast("Nombre invalide"); return; } S.edit.qty = n; } fillEditor(); },
   exportData, importData(){ $("fileImport").click(); },
+  importAnylist(){ $("fileAnylist").click(); },
   manageCats(){ manageCats(); }
 };
 document.addEventListener("click", ev => {
