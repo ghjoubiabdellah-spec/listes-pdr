@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -36,6 +37,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> pendingCallback;
     private Uri cameraUri;
     private String pendingSave;
+    private byte[] pendingBytes;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -212,15 +214,16 @@ public class MainActivity extends Activity {
             finishChooser(u == null ? null : new Uri[]{u});
         } else if (code == REQ_SAVE) {
             boolean ok = false;
-            if (result == RESULT_OK && data != null && data.getData() != null && pendingSave != null) {
+            if (result == RESULT_OK && data != null && data.getData() != null && (pendingSave != null || pendingBytes != null)) {
                 try (OutputStream os = getContentResolver().openOutputStream(data.getData())) {
-                    os.write(pendingSave.getBytes(StandardCharsets.UTF_8));
+                    os.write(pendingBytes != null ? pendingBytes : pendingSave.getBytes(StandardCharsets.UTF_8));
                     ok = true;
                 } catch (Exception e) {
                     toast("Erreur d'écriture : " + e.getMessage());
                 }
             }
             pendingSave = null;
+            pendingBytes = null;
             web.evaluateJavascript("window.onFileSaved && window.onFileSaved(" + ok + ")", null);
         }
     }
@@ -250,6 +253,7 @@ public class MainActivity extends Activity {
         public void saveFile(String name, String content) {
             runOnUiThread(() -> {
                 pendingSave = content;
+                pendingBytes = null;
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("application/json");
@@ -258,6 +262,29 @@ public class MainActivity extends Activity {
                     startActivityForResult(i, REQ_SAVE);
                 } catch (Exception e) {
                     pendingSave = null;
+                    toast("Impossible d'enregistrer le fichier");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void saveBase64(String name, String mime, String b64) {
+            runOnUiThread(() -> {
+                try {
+                    pendingBytes = Base64.decode(b64, Base64.DEFAULT);
+                } catch (Exception e) {
+                    toast("Fichier invalide");
+                    return;
+                }
+                pendingSave = null;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType(mime);
+                i.putExtra(Intent.EXTRA_TITLE, name);
+                try {
+                    startActivityForResult(i, REQ_SAVE);
+                } catch (Exception e) {
+                    pendingBytes = null;
                     toast("Impossible d'enregistrer le fichier");
                 }
             });
