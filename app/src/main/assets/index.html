@@ -500,6 +500,7 @@ function fillEditor(){
 function autoGrow(){ const t = $("eNote"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
 $("eNote").addEventListener("input", autoGrow);
 
+const qtyZero = q => q == null || q === "" || +q === 0;
 async function saveItem(){
   const e = S.edit; if(!e) return;
   e.name = $("eName").value.trim();
@@ -507,6 +508,11 @@ async function saveItem(){
   if(!e.name){ toast("Donnez un nom à l'article"); $("eName").focus(); return; }
   e.updated = Date.now();
   if(e.pos == null) e.pos = Date.now();
+  { // quantité 0 ou non définie = barré automatiquement (le double tap reste possible)
+    const prev = S.items.find(i => i.id === e.id);
+    if(!prev){ if(qtyZero(e.qty)){ e.checked = true; e.checkedAt = Date.now(); } }
+    else if(qtyZero(prev.qty) !== qtyZero(e.qty)){ e.checked = qtyZero(e.qty); e.checkedAt = e.checked ? Date.now() : null; }
+  }
   { const l = S.lists.find(x => x.id === e.listId); if(l && e.cat && !(l.cats || []).includes(e.cat)){ l.cats = [...(l.cats || []), e.cat]; await put("lists", l); } }
   if(S.editPhoto !== undefined){
     if(S.editPhoto){ e.thumb = S.editPhoto.thumb; e.hasPhoto = true; await put("photos", {id:e.id, data:S.editPhoto.data}); }
@@ -730,12 +736,14 @@ function listRowMenu(id, inList){
     ...foldOpts,
     {k:"ren", t:"Renommer", i:pencil},
     {k:"col", t:"Changer la couleur", i:`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>`},
+    {k:"xls", t:"Exporter en Excel", i:`<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l6 8M15 8l-6 8"/></svg>`},
     {k:"unc", t:"Tout décocher", i:`<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>`},
     {k:"del", t:"Supprimer la liste", i:`<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>`, red:true}
   ], async k => {
     if(k === "ren"){ const n = await promptBox("Renommer la liste", l.name, "Renommer"); if(n){ l.name = n; await put("lists", l); } }
     if(k === "col"){ const c = await colorBox(l.color); if(c){ l.color = c; await put("lists", l); } }
     if(k === "unc") await uncheckAll(l.id);
+    if(k === "xls"){ exportExcel(l.id); return; }
     if(k === "unfold"){ S.openCats[l.id] = new Set([...catsOf(l.id), NOCAT]); }
     if(k === "fold"){ S.openCats[l.id] = new Set(); }
     if(k === "del"){
@@ -787,7 +795,76 @@ async function exportData(){
   }catch(err){ toast("Erreur : " + err.message); }
   done();
 }
-window.onFileSaved = ok => toast(ok ? "Sauvegarde enregistrée" : "Sauvegarde annulée");
+window.onFileSaved = ok => toast(ok ? "Fichier enregistré" : "Enregistrement annulé");
+
+/* ---------- export Excel (.xlsx, sans photos) ---------- */
+const CRC_T = (() => { const t = new Uint32Array(256); for(let n = 0; n < 256; n++){ let c = n; for(let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b){ let c = 0xFFFFFFFF; for(let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStore(files){
+  // ZIP sans compression (méthode « store »)
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  for(const [name, text] of files){
+    const nb = enc.encode(name), db = enc.encode(text), crc = crc32(db);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint32(14, crc, true); h.setUint32(18, db.length, true); h.setUint32(22, db.length, true); h.setUint16(26, nb.length, true);
+    parts.push(new Uint8Array(h.buffer), nb, db);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+    c.setUint32(16, crc, true); c.setUint32(20, db.length, true); c.setUint32(24, db.length, true); c.setUint16(28, nb.length, true); c.setUint32(42, off, true);
+    central.push(new Uint8Array(c.buffer), nb);
+    off += 30 + nb.length + db.length;
+  }
+  const csize = central.reduce((a, b) => a + b.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, csize, true); e.setUint32(16, off, true);
+  const all = [...parts, ...central, new Uint8Array(e.buffer)];
+  const out = new Uint8Array(all.reduce((a, b) => a + b.length, 0)); let p = 0; all.forEach(b => { out.set(b, p); p += b.length; });
+  return out;
+}
+function xmlEsc(v){ return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function colName(n){ let s = ""; n++; while(n){ const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+function buildXlsx(sheetName, rows, widths){
+  const sn = (sheetName.replace(/[\[\]:*?\/\\]/g, " ").trim() || "Liste").slice(0, 31);
+  const cell = (v, r, c, st) => {
+    const ref = colName(c) + (r + 1), s = st ? ` s="${st}"` : "";
+    if(v === null || v === undefined || v === "") return "";
+    if(typeof v === "number") return `<c r="${ref}"${s}><v>${v}</v></c>`;
+    return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  };
+  const sd = rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c, r === 0 ? 1 : 0)).join("")}</row>`).join("");
+  const last = colName(rows[0].length - 1) + rows.length;
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${sd}</sheetData><autoFilter ref="A1:${last}"/></worksheet>`;
+  const qn = "'" + sn.replace(/'/g, "''") + "'";
+  return zipStore([
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEsc(sn)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">${xmlEsc(qn)}!$A$1:$${colName(rows[0].length - 1)}$${rows.length}</definedName></definedNames></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ["xl/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ["xl/worksheets/sheet1.xml", sheet]
+  ]);
+}
+function bytesToB64(b){ let s = ""; for(let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
+function exportExcel(listId){
+  const l = S.lists.find(x => x.id === listId); if(!l) return;
+  const its = S.items.filter(i => i.listId === listId);
+  const cmp = catOrder(listId);
+  its.sort((a, b) => cmp(a.cat || NOCAT, b.cat || NOCAT) || itemOrder(a, b));
+  const rows = [["Catégorie", "Pièce", "Quantité", "Note", "Favori", "Barré"],
+    ...its.map(i => [i.cat || NOCAT, i.name || "", (i.qty == null || i.qty === "" || isNaN(+i.qty)) ? "" : +i.qty, i.note || "", i.star ? "★" : "", i.checked ? "Oui" : ""])];
+  const bytes = buildXlsx(l.name, rows, [24, 26, 11, 40, 8, 8]);
+  const name = (l.name.replace(/[\\/:*?"<>|]/g, " ").trim() || "Liste") + " " + new Date().toISOString().slice(0,10) + ".xlsx";
+  const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if(window.Android && Android.saveBase64) Android.saveBase64(name, mime, bytesToB64(bytes));
+  else { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], {type:mime})); a.download = name; a.click(); }
+}
 $("fileImport").addEventListener("change", async ev => {
   const f = ev.target.files && ev.target.files[0]; ev.target.value = "";
   if(!f) return;
@@ -1032,7 +1109,7 @@ $("fileAnylist").addEventListener("change", async ev => {
         const cat = (!ai.cat || /^(other|uncategorized items)$/i.test(ai.cat)) ? "" : ai.cat;
         const q = parseInt(ai.qty, 10);
         news.push({id:uid(), listId:l.id, name:ai.name, note:ai.note || "", cat, qty:isNaN(q) ? null : q, star:false, pos:k,
-          checked:!!ai.checked, checkedAt:ai.checked ? Date.now() : null, created:Date.now(), updated:Date.now(),
+          checked:!!ai.checked || qtyZero(isNaN(q) ? null : q), checkedAt:(ai.checked || qtyZero(isNaN(q) ? null : q)) ? Date.now() : null, created:Date.now(), updated:Date.now(),
           anylistPhoto: /^[0-9a-f]{16,64}$/i.test(ai.photo || "") ? ai.photo : null});
       }
       await tx("items", "readwrite", t => [...news, ...reordered].forEach(i => t.objectStore("items").put(i)));
@@ -1189,6 +1266,15 @@ async function migrateOld(){
 }
 
 /* ---------- démarrage ---------- */
+async function autoBarreOnce(){
+  // une seule fois : barrer les pièces à 0 ou sans quantité
+  let done = false; try{ done = localStorage.getItem("autoBarre1") === "1"; }catch(e){}
+  if(done) return;
+  const z = S.items.filter(i => !i.checked && qtyZero(i.qty));
+  z.forEach(i => { i.checked = true; i.checkedAt = Date.now(); });
+  if(z.length) await tx("items", "readwrite", t => z.forEach(i => t.objectStore("items").put(i)));
+  try{ localStorage.setItem("autoBarre1", "1"); }catch(e){}
+}
 async function loadAll(){
   S.lists = await getAll("lists");
   S.items = await getAll("items");
@@ -1205,6 +1291,7 @@ async function loadAll(){
       const base = [["Magasin","#1e9be0"],["Approvisionnement","#e5392c"],["Vérification","#1e9be0"]];
       for(let k = 0; k < base.length; k++){ const l = {id:uid(), name:base[k][0], color:base[k][1], order:k, cats:[]}; await put("lists", l); S.lists.push(l); }
     }
+    await autoBarreOnce();
     renderLists();
   }catch(err){
     $("listsBox").innerHTML = `<div class="empty">Erreur de stockage : ${esc(err.message)}</div>`;
