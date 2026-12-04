@@ -46,16 +46,26 @@ svg{display:block}
 
 /* list view */
 .tools{display:flex;align-items:center;gap:4px;padding:6px 8px;background:var(--bar);border-bottom:1px solid var(--line);flex:none}
-.addbtn{flex:1;height:44px;border-radius:6px;background:#1b1c1f;display:flex;align-items:center;justify-content:center;gap:8px;font-size:17px}
-.addbtn:active{background:#141517}
-.addbtn svg{width:22px;height:22px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round}
+.addwrap{flex:1;min-width:0;height:44px;border-radius:6px;background:#1b1c1f;display:flex;align-items:center;gap:6px;padding:0 6px 0 10px}
+.addwrap svg{width:20px;height:20px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round;flex:none}
+.addwrap input{flex:1;min-width:0;background:none;border:0;outline:0;font-size:17px;color:var(--text)}
+.addwrap input::placeholder{color:var(--text)}
+.addwrap .clr{width:30px;height:30px;color:var(--sub);font-size:18px;flex:none}
+.createrow{display:flex;align-items:center;gap:14px;padding:18px 16px;border-bottom:1px solid var(--line);color:var(--accent);font-size:18px;width:100%;text-align:left}
+.createrow:active{background:#ffffff0a}
+.createrow b{color:var(--text);font-weight:500}
+.reshead{padding:14px 16px 8px;color:var(--sub);font-size:14px;border-bottom:1px solid var(--line)}
+.swmove{background:#8e5bd6}
+.irow.dragging{opacity:.25}
+.dragclone{position:fixed;left:0;z-index:70;pointer-events:none;box-shadow:0 10px 28px #000c;opacity:.95;background:var(--bg);border:1px solid var(--accent)}
+.cathead.droptarget{background:#4fb3ea33}
 .cathead{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;color:var(--accent);font-size:17px;border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:1}
 .cathead svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 .cathead .k{color:var(--sub);font-size:14px;margin-left:auto}
-.irow{position:relative;overflow:hidden;border-bottom:1px solid var(--line)}
+.irow{position:relative;overflow:hidden;border-bottom:1px solid var(--line);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .irow .slide{display:flex;align-items:stretch;min-height:76px;background:var(--bg);position:relative;z-index:1;transition:transform .2s ease;touch-action:pan-y}
 .swbtns{position:absolute;left:0;top:0;bottom:0;display:flex}
-.swbtns button{width:100px;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:500}
+.swbtns button{width:90px;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:500}
 .swcopy{background:#1e9be0}
 .swdel{background:var(--danger)}
 .cathead.fold{cursor:pointer}
@@ -199,7 +209,7 @@ svg{display:block}
     <div class="tools">
       <button class="ib" id="btnFav" data-act="toggleFav" aria-label="Favoris"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg></button>
       <button class="ib" id="btnHist" data-act="toggleHist" aria-label="Historique"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg></button>
-      <button class="addbtn" data-act="addItem"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Ajouter un article</button>
+      <label class="addwrap"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><input id="addInput" placeholder="Ajouter un article" autocomplete="off" autocapitalize="characters" enterkeyhint="go"><button class="clr hidden" id="addClear" data-act="clearAdd">✕</button></label>
       <button class="ib" id="btnEye" data-act="toggleEye" aria-label="Afficher les cochés"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
       <button class="ib" id="btnFilter" data-act="filter" aria-label="Filtrer"><svg viewBox="0 0 24 24"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/></svg></button>
     </div>
@@ -360,11 +370,11 @@ function curList(){ return S.lists.find(l => l.id === S.curList); }
 function thumbHTML(i){
   return i.thumb ? `<img class="thumb" loading="lazy" src="${i.thumb}" alt="">` : `<div class="thumb ph">${camIco}</div>`;
 }
-function itemRow(i, sub){
+function itemRow(i, sub, tapOpen){
   const q = (i.qty ?? null) !== null ? ` <span class="q">(${i.qty})</span>` : "";
   const star = i.star ? `<span class="star">★</span>` : "";
   const note = sub ? `<div class="srow-list">${esc(sub)}</div>` : (i.note ? `<div class="note">${esc(i.note)}</div>` : "");
-  return `<div class="irow${i.checked ? " done" : ""}"><div class="swbtns"><button class="swcopy" data-act="swipeCopy" data-id="${i.id}">Copier</button><button class="swdel" data-act="swipeDel" data-id="${i.id}">Supprimer</button></div><div class="slide"><div class="main" data-dbl="${i.id}">${thumbHTML(i)}<div style="min-width:0"><div class="nm">${esc(i.name)}${q}${star}</div>${note}</div></div><button class="edit" data-act="editItem" data-id="${i.id}">${pencil}</button></div></div>`;
+  return `<div class="irow${i.checked ? " done" : ""}"><div class="swbtns"><button class="swmove" data-act="swipeMove" data-id="${i.id}">Déplacer</button><button class="swcopy" data-act="swipeCopy" data-id="${i.id}">Copier</button><button class="swdel" data-act="swipeDel" data-id="${i.id}">Supprimer</button></div><div class="slide" data-id="${i.id}"><div class="main" ${tapOpen ? `data-act="editItem" data-id="${i.id}"` : `data-dbl="${i.id}"`}>${thumbHTML(i)}<div style="min-width:0"><div class="nm">${esc(i.name)}${q}${star}</div>${note}</div></div><button class="edit" data-act="editItem" data-id="${i.id}">${pencil}</button></div></div>`;
 }
 function renderList(){
   const l = curList(); if(!l) return;
@@ -380,6 +390,10 @@ function renderList(){
   $("filterBar").classList.toggle("hidden", !S.filterCat);
   $("filterTxt").textContent = S.filterCat ? "Catégorie : " + S.filterCat : "";
   const box = $("itemsBox");
+
+  const q = (S.addQuery || "").trim();
+  $("addClear").classList.toggle("hidden", !q);
+  if(q){ box.innerHTML = searchHTML(l, q); return; }
 
   if(S.mode === "hist"){
     const lg = S.log.filter(e => e.listId === l.id).sort((a,b) => b.t - a.t).slice(0, 150);
@@ -409,7 +423,7 @@ function renderList(){
       const isOpen = opened.has(c);
       h += `<div class="cathead fold${isOpen ? " open" : ""}" data-act="toggleCat" data-cat="${esc(c)}"><span class="arr">▶</span>${layers}<span>${esc(c)}</span><span class="k">${g.length}</span></div>` + (isOpen ? g.map(i => itemRow(i)).join("") : "");
     } else {
-      h += `<div class="cathead">${layers}<span>${esc(c)}</span><span class="k">${g.length}</span></div>` + g.map(i => itemRow(i)).join("");
+      h += `<div class="cathead" data-cat="${esc(c)}">${layers}<span>${esc(c)}</span><span class="k">${g.length}</span></div>` + g.map(i => itemRow(i)).join("");
     }
   }
   const nDone = items.filter(i => i.checked).length;
@@ -417,6 +431,33 @@ function renderList(){
   if(!items.length) h = `<div class="empty">${S.mode === "fav" ? "Aucun favori. Touchez l'étoile d'un article pour l'ajouter ici." : S.filterCat ? "Aucun article dans cette catégorie." : "Liste vide.<br>Touchez <b>Ajouter un article</b>."}</div>`;
   box.innerHTML = h;
 }
+
+/* ---------- recherche dans la barre « Ajouter un article » ---------- */
+function matchItem(i, words){ const t = normName(i.name + " " + (i.note || "") + " " + (i.cat || "")); return words.every(w => t.includes(w)); }
+function searchHTML(l, q){
+  const words = normName(q).split(/\s+/).filter(Boolean);
+  const here = S.items.filter(i => i.listId === l.id && matchItem(i, words)).sort((a,b) => coll.compare(a.name, b.name));
+  const exact = here.some(i => normName(i.name) === normName(q));
+  let h = "";
+  if(!exact) h += `<button class="createrow" data-act="createFromQuery"><svg viewBox="0 0 24 24" style="width:22px;height:22px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round"><path d="M12 5v14M5 12h14"/></svg><span>Créer « <b>${esc(q)}</b> »</span></button>`;
+  if(here.length) h += `<div class="reshead">Dans cette liste (${here.length})</div>` + here.slice(0, 100).map(i => itemRow(i, i.cat || NOCAT, true)).join("");
+  for(const ol of S.lists.filter(x => x.id !== l.id)){
+    const r = S.items.filter(i => i.listId === ol.id && matchItem(i, words)).sort((a,b) => coll.compare(a.name, b.name));
+    if(r.length) h += `<div class="reshead">Dans ${esc(ol.name)} (${r.length})</div>` + r.slice(0, 50).map(i => itemRow(i, (i.cat || NOCAT), true)).join("");
+  }
+  if(!here.length && exact === false && h.indexOf("reshead") < 0) h += `<div class="empty">Aucune pièce trouvée.</div>`;
+  return h;
+}
+function clearAdd(){ S.addQuery = ""; const a = $("addInput"); if(a) a.value = ""; }
+$("addInput").addEventListener("input", e => { S.addQuery = e.target.value; renderList(); $("itemsBox").scrollTop = 0; });
+$("addInput").addEventListener("keydown", e => {
+  if(e.key !== "Enter") return;
+  e.preventDefault();
+  const q = (S.addQuery || "").trim(); if(!q) return;
+  const ex = S.items.find(i => i.listId === S.curList && normName(i.name) === normName(q));
+  e.target.blur();
+  if(ex) openEditor(ex, false); else ACT.createFromQuery();
+});
 
 /* ---------- recherche ---------- */
 function renderSearch(){
@@ -475,6 +516,7 @@ async function saveItem(){
   const idx = S.items.findIndex(i => i.id === e.id);
   if(idx >= 0) S.items[idx] = e; else S.items.push(e);
   addLog(e, S.editIsNew ? "ajouté" : "modifié");
+  clearAdd();
   if(S.openCats[e.listId]) S.openCats[e.listId].add(e.cat || NOCAT);
   goBack();
   if(S.stack[S.stack.length-1] === "list") renderList();
@@ -789,28 +831,83 @@ function copyItem(id){
   });
 }
 
-/* ---------- gestes : double tap = barrer, glisser à droite = supprimer ---------- */
-const SW = 200;
+/* ---------- déplacer une pièce (catégorie ou autre liste) ---------- */
+async function placeItem(it, cat, beforeId, afterId){
+  // range la pièce dans la catégorie « cat » et renumérote l'ordre de cette catégorie
+  it.cat = cat === NOCAT ? "" : cat;
+  const same = S.items.filter(i => i.listId === it.listId && (i.cat || NOCAT) === (it.cat || NOCAT) && i.id !== it.id).sort(itemOrder);
+  let idx = same.length;
+  if(afterId){ const k = same.findIndex(i => i.id === afterId); if(k >= 0) idx = k + 1; }
+  else if(beforeId){ const k = same.findIndex(i => i.id === beforeId); if(k >= 0) idx = k; }
+  same.splice(idx, 0, it);
+  same.forEach((i, k) => i.pos = k);
+  it.updated = Date.now();
+  const l = S.lists.find(x => x.id === it.listId);
+  if(l && it.cat && !(l.cats || []).includes(it.cat)){ l.cats = [...(l.cats || []), it.cat]; await put("lists", l); }
+  await tx("items", "readwrite", t => same.forEach(i => t.objectStore("items").put(i)));
+}
+function moveItemMenu(id){
+  const it = S.items.find(x => x.id === id); if(!it) return;
+  const cur = it.cat || NOCAT;
+  const cats = catsOf(it.listId).filter(c => c !== NOCAT);
+  const opts = [...cats.map(c => ({k:"c:" + c, t:c, i:layers, sel:c === cur})), {k:"c:" + NOCAT, t:NOCAT, i:layers, sel:cur === NOCAT},
+    {k:"__new", t:"Nouvelle catégorie…", i:`<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`},
+    {k:"__list", t:"Vers une autre liste…", i:`<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>`}];
+  sheet(`Déplacer « ${it.name} » vers`, opts, async k => {
+    if(k === "__list"){
+      const others = S.lists.filter(l => l.id !== it.listId);
+      if(!others.length){ toast("Aucune autre liste"); return; }
+      sheet("Vers quelle liste ?", others.map(l => ({k:l.id, t:l.name, i:layers})), async lid => {
+        it.listId = lid; await placeItem(it, it.cat || NOCAT);
+        addLog(it, "déplacé"); toast("Déplacé dans " + S.lists.find(l => l.id === lid).name); renderList();
+      });
+      return;
+    }
+    let c = k.slice(2);
+    if(k === "__new"){ c = await promptBox("Nouvelle catégorie", "", "Créer"); if(!c) return; }
+    await placeItem(it, c);
+    if(S.openCats[it.listId]) S.openCats[it.listId].add(c);
+    addLog(it, "déplacé"); toast("Déplacé dans " + c); renderList();
+  });
+}
+
+/* ---------- gestes : double tap = barrer, glisser à droite = boutons, appui long = déplacer ---------- */
+const SW = 270;
 let sw = null, swipeEnd = 0, lastTap = {id:null, t:0};
+let lp = null;      // appui long en attente
+let drag = null;    // déplacement en cours
 function closeSwipe(except){
   document.querySelectorAll(".irow .slide.open").forEach(sl => { if(sl !== except){ sl.classList.remove("open"); sl.style.transform = ""; } });
 }
+function canDrag(){ return S.stack[S.stack.length-1] === "list" && S.mode === "all" && !S.filterCat && !(S.addQuery || "").trim(); }
 document.addEventListener("pointerdown", e => {
   const sl = e.target.closest(".irow .slide");
   if(!sl){ if(!e.target.closest(".swbtns")) closeSwipe(); return; }
   closeSwipe(sl);
   sw = {sl, x:e.clientX, y:e.clientY, dx:0, on:false, base: sl.classList.contains("open") ? SW : 0};
+  if(canDrag() && !sw.base && !e.target.closest(".edit")){
+    const x = e.clientX, y = e.clientY;
+    lp = {timer: setTimeout(() => { lp = null; startDrag(sl, x, y); }, 450)};
+  }
 }, {passive:true});
+function cancelLp(){ if(lp){ clearTimeout(lp.timer); lp = null; } }
 document.addEventListener("pointermove", e => {
+  if(drag){ moveDrag(e.clientX, e.clientY); return; }
   if(!sw) return;
   const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+  if(Math.abs(dx) > 8 || Math.abs(dy) > 8) cancelLp();
   if(!sw.on){
     if(Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5){ sw.on = true; sw.sl.style.transition = "none"; }
     else if(Math.abs(dy) > 12){ sw = null; return; }
   }
   if(sw.on){ sw.dx = dx; sw.sl.style.transform = `translateX(${Math.max(0, Math.min(SW + 30, sw.base + dx))}px)`; }
 }, {passive:true});
+document.addEventListener("contextmenu", e => { if(e.target.closest(".irow")) e.preventDefault(); });
+// pendant un déplacement, empêcher le défilement de la page par le doigt
+document.addEventListener("touchmove", e => { if(drag) e.preventDefault(); }, {passive:false});
 function endSwipe(){
+  cancelLp();
+  if(drag){ endDrag(); sw = null; return; }
   if(sw && sw.on){
     const open = sw.base + sw.dx > SW / 2;
     sw.sl.style.transition = ""; sw.sl.style.transform = open ? `translateX(${SW}px)` : "";
@@ -820,7 +917,7 @@ function endSwipe(){
   sw = null;
 }
 document.addEventListener("pointerup", endSwipe);
-document.addEventListener("pointercancel", endSwipe);
+document.addEventListener("pointercancel", () => { if(!drag) endSwipe(); });
 document.addEventListener("click", e => {
   if(Date.now() - swipeEnd < 350){ if(!e.target.closest(".swbtns")){ e.stopPropagation(); e.preventDefault(); } return; }
   const m = e.target.closest("[data-dbl]");
@@ -829,6 +926,69 @@ document.addEventListener("click", e => {
   if(lastTap.id === id && now - lastTap.t < 400){ lastTap = {id:null, t:0}; toggleCheck(id); }
   else lastTap = {id, t:now};
 }, true);
+
+function startDrag(sl, x, y){
+  if(!sw || sw.on) return;
+  const row = sl.closest(".irow"); const r = row.getBoundingClientRect();
+  const clone = row.cloneNode(true); clone.classList.add("dragclone"); clone.classList.remove("done");
+  if(row.classList.contains("done")) clone.classList.add("done");
+  clone.style.width = r.width + "px"; clone.style.top = r.top + "px";
+  document.body.appendChild(clone);
+  row.classList.add("dragging");
+  drag = {row, clone, id: sl.dataset.id, offY: y - r.top, y, dropCat: null, scrollTimer: null};
+  if(navigator.vibrate) try{ navigator.vibrate(30); }catch(e){}
+  drag.scrollTimer = setInterval(autoScroll, 30);
+}
+function autoScroll(){
+  if(!drag) return;
+  const box = $("itemsBox"), b = box.getBoundingClientRect();
+  if(drag.y < b.top + 60) box.scrollTop -= 14; else if(drag.y > b.bottom - 60) box.scrollTop += 14; else return;
+  placeHolder(drag.y);
+}
+function moveDrag(x, y){
+  drag.y = y;
+  drag.clone.style.top = (y - drag.offY) + "px";
+  placeHolder(y);
+}
+function placeHolder(y){
+  const box = $("itemsBox"), b = box.getBoundingClientRect();
+  const el = document.elementFromPoint(b.left + b.width / 2, Math.max(b.top + 1, Math.min(b.bottom - 1, y)));
+  document.querySelectorAll(".cathead.droptarget").forEach(h => h.classList.remove("droptarget"));
+  drag.dropCat = null;
+  if(!el) return;
+  const head = el.closest(".cathead"), tr = el.closest(".irow");
+  if(tr && tr !== drag.row && box.contains(tr)){
+    const r = tr.getBoundingClientRect();
+    if(y < r.top + r.height / 2) tr.before(drag.row); else tr.after(drag.row);
+  } else if(head && box.contains(head) && head.dataset.cat != null){
+    if(head.classList.contains("fold") && !head.classList.contains("open")){ head.classList.add("droptarget"); drag.dropCat = head.dataset.cat; }
+    else head.after(drag.row);
+  }
+}
+async function endDrag(){
+  const d = drag; drag = null;
+  clearInterval(d.scrollTimer);
+  d.clone.remove();
+  document.querySelectorAll(".cathead.droptarget").forEach(h => h.classList.remove("droptarget"));
+  swipeEnd = Date.now();
+  const it = S.items.find(i => i.id === d.id);
+  if(!it){ renderList(); return; }
+  let cat, beforeId = null, afterId = null;
+  if(d.dropCat != null){ cat = d.dropCat; }
+  else {
+    // catégorie = titre au-dessus de la ligne ; voisins = lignes autour dans la même catégorie
+    let p = d.row.previousElementSibling;
+    while(p && !p.classList.contains("cathead")){ if(p.classList.contains("irow") && !afterId){ const s2 = p.querySelector(".slide"); afterId = s2 && s2.dataset.id; } p = p.previousElementSibling; }
+    cat = p ? p.dataset.cat : (it.cat || NOCAT);
+    if(!afterId){ let n = d.row.nextElementSibling; while(n && !n.classList.contains("cathead")){ if(n.classList.contains("irow")){ const s2 = n.querySelector(".slide"); beforeId = s2 && s2.dataset.id; break; } n = n.nextElementSibling; } }
+  }
+  if(cat == null) cat = it.cat || NOCAT;
+  const moved = (cat !== (it.cat || NOCAT));
+  await placeItem(it, cat, beforeId, afterId);
+  if(S.openCats[it.listId]) S.openCats[it.listId].add(cat);
+  if(moved){ addLog(it, "déplacé"); toast("Déplacé dans " + cat); }
+  renderList();
+}
 
 /* ---------- import AnyList ---------- */
 const normName = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
@@ -923,7 +1083,7 @@ const ACT = {
   back(){ goBack(); },
   openSearch(){ go("search"); $("searchInput").value = ""; renderSearch(); setTimeout(() => $("searchInput").focus(), 100); },
   newList,
-  openList(el){ S.curList = el.dataset.id; S.mode = "all"; S.filterCat = null; S.openCats[el.dataset.id] = new Set(); renderList(); go("list"); $("itemsBox").scrollTop = 0; },
+  openList(el){ clearAdd(); S.curList = el.dataset.id; S.mode = "all"; S.filterCat = null; S.openCats[el.dataset.id] = new Set(); renderList(); go("list"); $("itemsBox").scrollTop = 0; },
   listRowMenu(el, ev){ ev.stopPropagation(); listRowMenu(el.dataset.id); },
   listMenu,
   toggleFav(){ S.mode = S.mode === "fav" ? "all" : "fav"; renderList(); },
@@ -932,6 +1092,9 @@ const ACT = {
   filter: filterMenu,
   clearFilter(){ S.filterCat = null; renderList(); },
   uncheckAll: async () => { await uncheckAll(S.curList); renderList(); },
+  clearAdd(){ clearAdd(); renderList(); },
+  createFromQuery(){ const q = (S.addQuery || "").trim(); clearAdd(); openEditor({id:uid(), listId:S.curList, name:q, note:"", cat:S.filterCat && S.filterCat !== NOCAT ? S.filterCat : "", qty:null, star:false, checked:false, created:Date.now()}, true); },
+  swipeMove(el){ closeSwipe(); moveItemMenu(el.dataset.id); },
   addItem(){ openEditor({id:uid(), listId:S.curList, name:"", note:"", cat:S.filterCat && S.filterCat !== NOCAT ? S.filterCat : "", qty:null, star:false, checked:false, created:Date.now()}, true); },
   toggleCat(el){
     const set = S.openCats[S.curList] || (S.openCats[S.curList] = new Set());
