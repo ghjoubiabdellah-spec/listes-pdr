@@ -57,6 +57,8 @@ svg{display:block}
 .reshead{padding:14px 16px 8px;color:var(--sub);font-size:14px;border-bottom:1px solid var(--line)}
 .swmove{background:#8e5bd6}
 .irow.dragging{opacity:.25}
+@keyframes flashrow{0%,40%{opacity:.4}100%{opacity:0}}
+.irow.flash .slide::after{content:"";position:absolute;inset:0;background:#4fb3ea;opacity:0;pointer-events:none;animation:flashrow 2.2s ease-out}
 .dragclone{position:fixed;left:0;z-index:70;pointer-events:none;box-shadow:0 10px 28px #000c;opacity:.95;background:var(--bg);border:1px solid var(--accent)}
 .cathead.droptarget{background:#4fb3ea33}
 .cathead{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;color:var(--accent);font-size:17px;border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0;z-index:1}
@@ -374,7 +376,7 @@ function itemRow(i, sub, tapOpen){
   const q = (i.qty ?? null) !== null ? ` <span class="q">(${i.qty})</span>` : "";
   const star = i.star ? `<span class="star">★</span>` : "";
   const note = sub ? `<div class="srow-list">${esc(sub)}</div>` : (i.note ? `<div class="note">${esc(i.note)}</div>` : "");
-  return `<div class="irow${i.checked ? " done" : ""}"><div class="swbtns"><button class="swmove" data-act="swipeMove" data-id="${i.id}">Déplacer</button><button class="swcopy" data-act="swipeCopy" data-id="${i.id}">Copier</button><button class="swdel" data-act="swipeDel" data-id="${i.id}">Supprimer</button></div><div class="slide" data-id="${i.id}"><div class="main" ${tapOpen ? `data-act="editItem" data-id="${i.id}"` : `data-dbl="${i.id}"`}>${thumbHTML(i)}<div style="min-width:0"><div class="nm">${esc(i.name)}${q}${star}</div>${note}</div></div><button class="edit" data-act="editItem" data-id="${i.id}">${pencil}</button></div></div>`;
+  return `<div class="irow${i.checked ? " done" : ""}"><div class="swbtns"><button class="swmove" data-act="swipeMove" data-id="${i.id}">Déplacer</button><button class="swcopy" data-act="swipeCopy" data-id="${i.id}">Copier</button><button class="swdel" data-act="swipeDel" data-id="${i.id}">Supprimer</button></div><div class="slide" data-id="${i.id}"><div class="main" ${tapOpen ? `data-act="gotoItem" data-id="${i.id}"` : `data-dbl="${i.id}"`}>${thumbHTML(i)}<div style="min-width:0"><div class="nm">${esc(i.name)}${q}${star}</div>${note}</div></div><button class="edit" data-act="editItem" data-id="${i.id}">${pencil}</button></div></div>`;
 }
 function renderList(){
   const l = curList(); if(!l) return;
@@ -441,11 +443,7 @@ function searchHTML(l, q){
   let h = "";
   if(!exact) h += `<button class="createrow" data-act="createFromQuery"><svg viewBox="0 0 24 24" style="width:22px;height:22px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round"><path d="M12 5v14M5 12h14"/></svg><span>Créer « <b>${esc(q)}</b> »</span></button>`;
   if(here.length) h += `<div class="reshead">Dans cette liste (${here.length})</div>` + here.slice(0, 100).map(i => itemRow(i, i.cat || NOCAT, true)).join("");
-  for(const ol of S.lists.filter(x => x.id !== l.id)){
-    const r = S.items.filter(i => i.listId === ol.id && matchItem(i, words)).sort((a,b) => coll.compare(a.name, b.name));
-    if(r.length) h += `<div class="reshead">Dans ${esc(ol.name)} (${r.length})</div>` + r.slice(0, 50).map(i => itemRow(i, (i.cat || NOCAT), true)).join("");
-  }
-  if(!here.length && exact === false && h.indexOf("reshead") < 0) h += `<div class="empty">Aucune pièce trouvée.</div>`;
+  if(!here.length) h += `<div class="empty">Aucune pièce trouvée dans cette liste.</div>`;
   return h;
 }
 function clearAdd(){ S.addQuery = ""; const a = $("addInput"); if(a) a.value = ""; }
@@ -456,7 +454,7 @@ $("addInput").addEventListener("keydown", e => {
   const q = (S.addQuery || "").trim(); if(!q) return;
   const ex = S.items.find(i => i.listId === S.curList && normName(i.name) === normName(q));
   e.target.blur();
-  if(ex) openEditor(ex, false); else ACT.createFromQuery();
+  if(ex) ACT.gotoItem({dataset:{id:ex.id}}); else ACT.createFromQuery();
 });
 
 /* ---------- recherche ---------- */
@@ -1170,6 +1168,19 @@ const ACT = {
   clearFilter(){ S.filterCat = null; renderList(); },
   uncheckAll: async () => { await uncheckAll(S.curList); renderList(); },
   clearAdd(){ clearAdd(); renderList(); },
+  gotoItem(el){
+    // aller à la place de la pièce dans la liste complète
+    const it = S.items.find(i => i.id === el.dataset.id); if(!it) return;
+    clearAdd(); $("addInput").blur();
+    S.mode = "all"; S.filterCat = null;
+    if(it.checked && S.hideDone[it.listId]){ S.hideDone[it.listId] = false; try{ localStorage.setItem("hideDone", JSON.stringify(S.hideDone)); }catch(e){} }
+    (S.openCats[it.listId] || (S.openCats[it.listId] = new Set())).add(it.cat || NOCAT);
+    renderList();
+    const sl = document.querySelector(`#itemsBox .slide[data-id="${it.id}"]`); if(!sl) return;
+    const row = sl.closest(".irow"), box = $("itemsBox");
+    box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - row.offsetHeight) / 2;
+    row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 2300);
+  },
   createFromQuery(){ const q = (S.addQuery || "").trim(); clearAdd(); openEditor({id:uid(), listId:S.curList, name:q, note:"", cat:S.filterCat && S.filterCat !== NOCAT ? S.filterCat : "", qty:null, star:false, checked:false, created:Date.now()}, true); },
   swipeMove(el){ closeSwipe(); moveItemMenu(el.dataset.id); },
   addItem(){ openEditor({id:uid(), listId:S.curList, name:"", note:"", cat:S.filterCat && S.filterCat !== NOCAT ? S.filterCat : "", qty:null, star:false, checked:false, created:Date.now()}, true); },
