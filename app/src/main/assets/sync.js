@@ -15,7 +15,7 @@ const Sync = (() => {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const norm = {
     items: o => ({listId:o.listId, name:String(o.name || ""), note:String(o.note || ""), cat:o.cat || "", qty:(o.qty == null || o.qty === "" || isNaN(+o.qty)) ? null : +o.qty,
-      checked:!!o.checked, pos:num(o.pos) ? o.pos : null, created:num(o.created) ? o.created : null}),
+      checked:!!o.checked, pos:num(o.pos) ? o.pos : null, created:num(o.created) ? o.created : null, lab:String(o.lab || "")}),
     lists: o => ({name:String(o.name || ""), color:o.color || "", order:num(o.order) ? o.order : 0, cats:[...(o.cats || [])]})
   };
   const locked = () => role === "member" && live;
@@ -69,7 +69,7 @@ const Sync = (() => {
       for(const o of S[st]){
         ids.add(o.id);
         const k = st + "/" + o.id, v = norm[st](o), sh = shadow.get(k), b = sh && sh.v;
-        if(!b){ ops.push([k, "set", {...v, deleted:false, own:uid, ...stamp()}, v]); if(st === "items" && o.own !== uid){ o.own = uid; put("items", o); } continue; }
+        if(!b){ const w = {...v}; if(!w.lab) delete w.lab; ops.push([k, "set", {...w, deleted:false, own:uid, ...stamp()}, v]); if(st === "items" && o.own !== uid){ o.own = uid; put("items", o); } continue; }
         const d = {};
         for(const f in v) if(!same(v[f], b[f])){
           if(f === "qty" && num(v.qty) && num(b.qty)) d.qty = FV().increment(v.qty - b.qty);
@@ -263,7 +263,7 @@ const Sync = (() => {
     auth = firebase.auth(); fs = firebase.firestore();
     if(window.PDR_EMU){ auth.useEmulator(PDR_EMU.auth, {disableWarnings:true}); fs.useEmulator(PDR_EMU.host, PDR_EMU.port); }
     try{ await fs.enablePersistence(); }catch(e){ console.warn("persistence", e.code); }
-    await openS(); (await sTx("readonly", s => s.getAll()) || []).forEach(x => shadow.set(x.k, {v:x.v, u:x.u}));
+    await openS(); (await sTx("readonly", s => s.getAll()) || []).forEach(x => { if(x.v && x.k.startsWith("items/") && x.v.lab === undefined) x.v.lab = ""; shadow.set(x.k, {v:x.v, u:x.u}); });
   }
   const user = () => new Promise(res => { const f = auth.onAuthStateChanged(u => { f(); res(u); }); });
   async function start(){
