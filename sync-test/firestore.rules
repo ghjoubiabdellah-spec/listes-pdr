@@ -1,0 +1,49 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signed() { return request.auth != null; }
+    function owner() { return signed() && request.auth.uid == 'OWNER_UID'; }
+    function memberDoc() { return /databases/$(db)/documents/members/$(request.auth.uid); }
+    function member() { return signed() && exists(memberDoc()) && get(memberDoc()).data.ok == true; }
+    function stamp() { return request.resource.data.u == request.time && request.resource.data.by == request.auth.uid; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // demandes d'accès : seul le propriétaire accepte ou retire
+    match /members/{id} {
+      allow read: if owner() || (signed() && request.auth.uid == id);
+      allow create: if signed() && request.auth.uid == id
+        && request.resource.data.keys().hasOnly(['name', 'ok', 'at'])
+        && request.resource.data.ok == false && request.resource.data.at == request.time
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+      allow update: if owner();
+      allow delete: if owner() || (signed() && request.auth.uid == id);
+    }
+
+    match /items/{id} {
+      allow read: if owner() || member();
+      allow create: if (owner() || (member() && request.resource.data.deleted == false)) && stamp()
+        && request.resource.data.keys().hasOnly(['listId', 'name', 'note', 'cat', 'qty', 'checked', 'pos', 'created', 'deleted', 'u', 'by'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 500;
+      // les autres téléphones : quantité et barre rouge seulement
+      allow update: if stamp() && (owner() || (member() && changed().hasOnly(['qty', 'checked', 'u', 'by'])
+        && (request.resource.data.qty == null || request.resource.data.qty is number) && request.resource.data.checked is bool));
+      allow delete: if owner();
+    }
+
+    match /lists/{id} {
+      allow read: if owner() || member();
+      allow create: if owner() && stamp();
+      // les autres téléphones : ajouter une catégorie seulement
+      allow update: if stamp() && (owner() || (member() && changed().hasOnly(['cats', 'u', 'by'])
+        && request.resource.data.cats.hasAll(resource.data.cats)));
+      allow delete: if owner();
+    }
+
+    match /log/{id} {
+      allow read: if owner() || member();
+      allow create: if request.resource.data.t == request.time && request.resource.data.by == request.auth.uid
+        && (owner() || (member() && request.resource.data.who == get(memberDoc()).data.name));
+      allow delete: if owner();
+    }
+  }
+}
