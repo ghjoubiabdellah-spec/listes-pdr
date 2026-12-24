@@ -22,11 +22,28 @@ service cloud.firestore {
     match /items/{id} {
       allow read: if owner() || member();
       allow create: if (owner() || (member() && request.resource.data.deleted == false)) && stamp()
-        && request.resource.data.keys().hasOnly(['listId', 'name', 'note', 'cat', 'qty', 'checked', 'pos', 'created', 'deleted', 'u', 'by'])
+        && request.resource.data.keys().hasOnly(['listId', 'name', 'note', 'cat', 'qty', 'checked', 'pos', 'created', 'deleted', 'own', 'u', 'by'])
+        && request.resource.data.get('own', request.auth.uid) == request.auth.uid
         && request.resource.data.name is string && request.resource.data.name.size() <= 500;
       // les autres téléphones : quantité et barre rouge seulement
       allow update: if stamp() && (owner() || (member() && changed().hasOnly(['qty', 'checked', 'u', 'by'])
         && (request.resource.data.qty == null || request.resource.data.qty is number) && request.resource.data.checked is bool));
+      allow delete: if owner();
+    }
+
+    // photos : petites images (thumbs) et grandes images (photos).
+    // Les autres téléphones ajoutent une photo seulement à une pièce qu'ils ont créée.
+    function created(id) { return get(/databases/$(db)/documents/items/$(id)).data.get('own', '') == request.auth.uid; }
+    match /thumbs/{id} {
+      allow read: if owner() || member();
+      allow create: if stamp() && (owner() || (member() && created(id) && request.resource.data.t is string && request.resource.data.t.size() < 100000));
+      allow update: if owner() && stamp();
+      allow delete: if owner();
+    }
+    match /photos/{id} {
+      allow read: if owner() || member();
+      allow create: if stamp() && (owner() || (member() && created(id) && request.resource.data.d is string && request.resource.data.d.size() < 1000000));
+      allow update: if owner() && stamp();
       allow delete: if owner();
     }
 
