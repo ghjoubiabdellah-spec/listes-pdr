@@ -148,6 +148,14 @@ svg{display:block}
 .seg button.on{background:var(--accent);color:#10222c}
 .seg .cnt{min-width:40px;text-align:center;font-weight:500}
 .member .swmove,.member .swdel,.member [data-act=newList],.member [data-act=importData],.member [data-act=importAnylist],.member [data-act=manageCats],.member #eDelete{display:none}
+.histtabs{display:flex;justify-content:center;padding:12px 16px 4px}
+.histtabs .seg{width:100%}.histtabs .seg button{flex:1}
+.weeknav{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;font-size:17px}
+.weeknav button{width:56px;height:48px;font-size:30px;color:var(--accent)}.weeknav button:disabled{opacity:.25}
+.weeksum{display:flex;justify-content:space-between;padding:2px 18px 12px;font-size:15px;color:var(--sub);border-bottom:1px solid var(--line)}
+.wrow{padding:12px 18px;border-bottom:1px solid var(--line)}.wrow:active{background:#ffffff0a}
+.wt{display:flex;justify-content:space-between;gap:12px;font-size:18px}
+.wd{color:var(--sub);font-size:14px;margin-top:4px}
 .colors{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:6px}
 .colors button{width:46px;height:46px;border-radius:50%;border:3px solid transparent}
 .colors button.sel{border-color:#fff}
@@ -317,7 +325,7 @@ const del = (store, id) => tx(store, "readwrite", t => { t.objectStore(store).de
 const S = {
   lists: [], items: [], log: [],
   stack: ["lists"], curList: null,
-  hideDone: {}, openCats: {}, filterCat: null, mode: "all", // all | fav | hist
+  histTab: "out", histWeek: 0, hideDone: {}, openCats: {}, filterCat: null, mode: "all", // all | fav | hist
   edit: null, editIsNew: false, editPhoto: undefined
 };
 const COLORS = ["#1e9be0","#e5392c","#2fb35a","#f39c12","#8e5bd6","#e84393","#16a8a0","#7f8c8d"];
@@ -412,10 +420,12 @@ function renderList(){
 
   if(S.mode === "hist"){
     const lg = S.log.filter(e => e.listId === l.id).sort((a,b) => b.t - a.t).slice(0, 150);
-    box.innerHTML = `<div class="cathead">Historique</div>` + (lg.length ? lg.map(e => {
+    const tabs = `<div class="histtabs"><div class="seg">${[["out","Sorties"],["in","Entrées"],["all","Tout"]].map(([k, t]) => `<button data-act="histTab" data-k="${k}" class="${S.histTab === k ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
+    if(S.histTab !== "all"){ box.innerHTML = tabs + weekHTML(l.id); return; }
+    box.innerHTML = tabs + (lg.length ? lg.map(e => {
       const d = new Date(e.t);
       const w = d.toLocaleDateString("fr-FR") + " " + d.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
-      return `<div class="hrow" data-act="editItem" data-id="${e.itemId}"><span class="a">${esc(e.action)}</span><div style="flex:1;min-width:0"><div>${esc(e.name)}${e.qty != null ? ` <span class="q" style="color:var(--sub)">(${e.qty})</span>` : ""}</div><div class="w">${w}${e.who ? " · " + esc(e.who) : ""}${e.d ? ` · <b style="color:${e.d > 0 ? "#5fc77e" : "#f0a04b"}">${e.d > 0 ? "+" : "−"}${Math.abs(e.d)}</b>` : ""}</div></div></div>`;
+      return `<div class="hrow" data-act="editItem" data-id="${esc(e.itemId)}"><span class="a">${esc(e.action)}</span><div style="flex:1;min-width:0"><div>${esc(e.name)}${e.qty != null ? ` <span class="q" style="color:var(--sub)">(${e.qty})</span>` : ""}</div><div class="w">${w}${e.who ? " · " + esc(e.who) : ""}${e.d ? ` · <b style="color:${e.d > 0 ? "#5fc77e" : "#f0a04b"}">${e.d > 0 ? "+" : "−"}${Math.abs(e.d)}</b>` : ""}${e.m ? " · " + esc(e.m) : ""}</div></div></div>`;
     }).join("") : `<div class="empty">Aucun historique pour cette liste.</div>`);
     return;
   }
@@ -512,6 +522,32 @@ function fillEditor(){
 function autoGrow(){ const t = $("eNote"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
 $("eNote").addEventListener("input", autoGrow);
 
+function askMachine(name, d){
+  // sortie de pièce : demander la machine (gardée seulement dans l'historique) ; null = annuler
+  return new Promise(res => {
+    const s = document.createElement("div"); s.className = "scrim center";
+    s.innerHTML = `<div class="dialog"><h2>${esc(name)} : −${Math.abs(d)}</h2><p>Utilisé sur quelle machine ?</p><input placeholder="Machine" maxlength="60" autocomplete="off" autocapitalize="words" enterkeyhint="done"><div class="btns"><button data-r="0">Annuler</button><button data-r="1">OK</button></div></div>`;
+    const inp = s.querySelector("input"), end = ok => { s.remove(); res(ok ? inp.value.trim() : null); };
+    s.addEventListener("click", e => { const b = e.target.closest("button"); if(b) end(b.dataset.r === "1"); });
+    inp.addEventListener("keydown", e => { if(e.key === "Enter") end(true); });
+    document.body.appendChild(s); setTimeout(() => inp.focus(), 60);
+  });
+}
+/* ---------- historique par semaine (lundi → dimanche) ---------- */
+function weekStart(off){ const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7 + off * 7); return d; }
+function weekHTML(listId){
+  const tab = S.histTab, off = S.histWeek, a = weekStart(off), z = weekStart(off + 1), last = new Date(z - 1), dm = d => d.toLocaleDateString("fr-FR", {day:"2-digit", month:"2-digit"});
+  const mv = S.log.filter(e => e.listId === listId && e.d && e.t >= a && e.t < z).sort((x, y) => x.t - y.t), sum = l => l.reduce((n, e) => n + Math.abs(e.d), 0);
+  const out = mv.filter(e => e.d < 0), inn = mv.filter(e => e.d > 0), by = new Map();
+  (tab === "out" ? out : inn).forEach(e => { if(!by.has(e.itemId)) by.set(e.itemId, []); by.get(e.itemId).push(e); });
+  const pl = n => `${n} pièce${n > 1 ? "s" : ""}`, sg = tab === "out" ? "−" : "+", col = tab === "out" ? "#f0a04b" : "#5fc77e";
+  return `<div class="weeknav"><button data-act="histWeek" data-d="-1">‹</button><span>Semaine du ${dm(a)} au ${dm(last)}</span><button data-act="histWeek" data-d="1"${off >= 0 ? " disabled" : ""}>›</button></div>
+    <div class="weeksum"><span>Sorties : <b style="color:#f0a04b">${pl(sum(out))}</b></span><span>Entrées : <b style="color:#5fc77e">${pl(sum(inn))}</b></span></div>`
+    + ([...by.values()].sort((x, y) => sum(y) - sum(x)).map(l => { const e = l[l.length-1], it = S.items.find(i => i.id === e.itemId);
+      return `<div class="wrow" data-act="editItem" data-id="${esc(e.itemId)}"><div class="wt"><span>${esc(it ? it.name : e.name)}</span><b style="color:${col}">${sg}${sum(l)}</b></div>`
+        + l.map(e => { const d = new Date(e.t); return `<div class="wd">${d.toLocaleDateString("fr-FR", {weekday:"short", day:"2-digit", month:"2-digit"})} ${d.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"})}${e.who ? " · " + esc(e.who) : ""} · <b style="color:${col}">${sg}${Math.abs(e.d)}</b>${e.m ? " · " + esc(e.m) : ""}</div>`; }).join("") + "</div>"; }).join("")
+      || `<div class="empty">Aucune ${tab === "out" ? "sortie" : "entrée"} cette semaine.</div>`);
+}
 const qtyZero = q => q == null || q === "" || +q <= 0;
 function rebaseEdit(e){
   // la pièce a pu changer (autre téléphone) pendant l'édition : n'appliquer que ce qui a été modifié ici
@@ -525,7 +561,8 @@ async function saveItem(){
   e.name = $("eName").value.trim();
   e.note = $("eNote").value.trim();
   if(!e.name){ toast("Donnez un nom à l'article"); $("eName").focus(); return; }
-  const dq = !S.editIsNew && typeof e.qty === "number" && typeof S.editBase.qty === "number" ? e.qty - S.editBase.qty : 0;
+  const dq = (e.qty || 0) - (S.editIsNew ? 0 : S.editBase.qty || 0); let mac = "";
+  if(!S.editIsNew && dq < 0){ mac = await askMachine(e.name, dq); if(mac === null || S.edit !== e) return; }
   if(!S.editIsNew){ e = rebaseEdit(e); if(!e){ toast("Pièce supprimée sur un autre téléphone"); goBack(); return; } }
   e.updated = Date.now();
   if(e.pos == null) e.pos = Date.now();
@@ -542,7 +579,7 @@ async function saveItem(){
   await put("items", e);
   const idx = S.items.findIndex(i => i.id === e.id);
   if(idx >= 0) S.items[idx] = e; else S.items.push(e);
-  addLog(e, S.editIsNew ? "ajouté" : "modifié", dq);
+  addLog(e, S.editIsNew ? "ajouté" : "modifié", dq, mac);
   clearAdd();
   if(S.openCats[e.listId]) S.openCats[e.listId].add(e.cat || NOCAT);
   goBack();
@@ -556,15 +593,15 @@ async function deleteItem(){
   addLog(e, "supprimé");
   goBack();
 }
-async function addLog(item, action, d){
+async function addLog(item, action, d, m){
   const e = {t:Date.now(), listId:item.listId, itemId:item.id, name:item.name, qty:item.qty ?? null, action};
-  if(d) e.d = d;
+  if(d) e.d = d; if(m) e.m = m;
   if(Sync.live){ e.who = Sync.name; Sync.log(e); }
   S.log.push(e);
   try{
     await tx("log", "readwrite", t => { t.objectStore("log").add(e); });
-    if(S.log.length > 1500){ // garder l'historique raisonnable
-      const old = S.log.splice(0, S.log.length - 1200);
+    if(S.log.length > 20000){ // garder l'historique raisonnable
+      S.log.sort((a,b) => a.t - b.t); const old = S.log.splice(0, S.log.length - 18000);
       await tx("log", "readwrite", t => old.forEach(o => o.id != null && t.objectStore("log").delete(o.id)));
     }
   }catch(err){}
@@ -603,6 +640,7 @@ $("fileCam").addEventListener("change", onPhotoFile);
 $("fileGal").addEventListener("change", onPhotoFile);
 
 function photoMenu(){
+  if(!S.editIsNew && Sync.locked()){ if(S.edit.hasPhoto) viewPhoto(); else toast("Réservé au propriétaire"); return; }
   const has = S.editPhoto !== undefined ? !!S.editPhoto : !!S.edit.hasPhoto;
   const opts = [
     {k:"cam", t:"Appareil photo", i:camIco},
@@ -622,8 +660,8 @@ function photoMenu(){
 async function viewPhoto(id){
   let src;
   if(!id && S.editPhoto) src = S.editPhoto.data;
-  else { const p = await getOne("photos", id || S.edit.id); src = p && p.data; }
-  if(!src) return;
+  else { const done = busy("Chargement de la photo…"); src = await Sync.photo(id || S.edit.id); done(); }
+  if(!src){ toast("Photo pas encore disponible"); return; }
   const v = document.createElement("div"); v.className = "viewer"; v.innerHTML = `<img src="${src}">`;
   v.onclick = () => v.remove(); document.body.appendChild(v);
 }
@@ -922,8 +960,8 @@ function copyItem(id){
       if(!await confirmBox("Déjà présente", `« ${src.name} » est déjà dans ${target.name}. Copier quand même ?`, "Copier")) return;
     }
     const c = {...src, id:uid(), listId:lid, checked:false, checkedAt:null, created:Date.now(), updated:Date.now(), pos:Date.now()};
-    delete c.anylistPhoto;
-    if(src.hasPhoto){ const p = await getOne("photos", src.id); if(p) await put("photos", {id:c.id, data:p.data}); else { c.hasPhoto = false; } }
+    delete c.anylistPhoto; delete c.own;
+    if(src.hasPhoto){ const p = await Sync.photo(src.id); if(p) await put("photos", {id:c.id, data:p}); else if(!c.thumb) c.hasPhoto = false; }
     await put("items", c); S.items.push(c);
     if(c.cat && target){ target.cats = [...new Set([...(target.cats || []), c.cat])]; await put("lists", target); }
     addLog(c, "copié");
@@ -1315,7 +1353,9 @@ const ACT = {
   listRowMenu(el, ev){ ev.stopPropagation(); listRowMenu(el.dataset.id); },
   listMenu,
   toggleFav(){ S.mode = S.mode === "fav" ? "all" : "fav"; renderList(); },
-  toggleHist(){ S.mode = S.mode === "hist" ? "all" : "hist"; renderList(); },
+  histTab(el){ S.histTab = el.dataset.k; renderList(); },
+  histWeek(el){ S.histWeek = Math.min(0, S.histWeek + +el.dataset.d); renderList(); $("itemsBox").scrollTop = 0; },
+  toggleHist(){ S.histWeek = 0; $("itemsBox").scrollTop = 0; S.mode = S.mode === "hist" ? "all" : "hist"; renderList(); },
   toggleEye(){ S.hideDone[S.curList] = !S.hideDone[S.curList]; try{ localStorage.setItem("hideDone", JSON.stringify(S.hideDone)); }catch(e){} toast(S.hideDone[S.curList] ? "Pièces barrées masquées" : "Pièces barrées affichées"); renderList(); },
   filter: filterMenu,
   clearFilter(){ S.filterCat = null; renderList(); },
@@ -1373,7 +1413,7 @@ document.addEventListener("click", ev => {
   if(!el || el.closest(".scrim")) return;
   const f = ACT[el.dataset.act];
   if(Sync.locked() && (["newList","swipeDel","deleteItem","swipeMove","importData","importAnylist","manageCats","uncheckAll"].includes(el.dataset.act)
-    || (["pickCat","photoMenu"].includes(el.dataset.act) && !S.editIsNew))){ toast("Réservé au propriétaire"); return; }
+    || (["pickCat"].includes(el.dataset.act) && !S.editIsNew))){ toast("Réservé au propriétaire"); return; }
   if(f) f(el, ev);
 });
 $("searchInput").addEventListener("input", renderSearch);
