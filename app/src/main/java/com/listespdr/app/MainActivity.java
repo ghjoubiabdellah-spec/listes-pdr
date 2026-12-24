@@ -31,13 +31,16 @@ import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
     private static final String HOST = "https://appassets.androidplatform.net/";
-    private static final int REQ_CAMERA = 1, REQ_GALLERY = 2, REQ_FILE = 3, REQ_SAVE = 4, REQ_PERM_CAMERA = 10;
+    private static final int REQ_CAMERA = 1, REQ_GALLERY = 2, REQ_FILE = 3, REQ_SAVE = 4, REQ_PERM_CAMERA = 10, REQ_PERM_BT = 11;
 
     private WebView web;
     private ValueCallback<Uri[]> pendingCallback;
     private Uri cameraUri;
     private String pendingSave;
     private byte[] pendingBytes;
+    private LabelPrinter printer;
+    private java.util.List<LabelPrinter.Label> pendingLabels;
+    private int pendingDarkness;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -193,6 +196,14 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == REQ_PERM_BT) {
+            if (hasBtPermission()) startLabels();
+            else {
+                pendingLabels = null;
+                printState("error", 0, 0, "Autorisez le Bluetooth (appareils à proximité) dans les paramètres du téléphone.");
+            }
+            return;
+        }
         if (code == REQ_PERM_CAMERA) {
             if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) launchCamera();
             else {
@@ -247,8 +258,113 @@ public class MainActivity extends Activity {
         });
     }
 
+    // ---------- étiquettes QR ----------
+    private String[] btPermissions() {
+        return Build.VERSION.SDK_INT >= 31
+                ? new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}
+                : new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+    }
+
+    private boolean hasBtPermission() {
+        for (String p : btPermissions()) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return false;
+        return true;
+    }
+
+    private void printState(String state, int done, int total, String msg) {
+        runOnUiThread(() -> {
+            if ("done".equals(state) || "error".equals(state) || "cancelled".equals(state))
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            web.evaluateJavascript("window.onPrintState && window.onPrintState('" + state + "'," + done + "," + total + ","
+                    + org.json.JSONObject.quote(msg) + ")", null);
+        });
+    }
+
+    private void startLabels() {
+        java.util.List<LabelPrinter.Label> labels = pendingLabels;
+        pendingLabels = null;
+        if (labels == null) return;
+        if (printer == null) printer = new LabelPrinter(this, this::printState);
+        if (!printer.start(labels, pendingDarkness)) {
+            toast("Une impression est déjà en cours");
+            return;
+        }
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void scanResult(String text, String error) {
+        web.evaluateJavascript("window.onScan && window.onScan(" + (text == null ? "null" : org.json.JSONObject.quote(text)) + ","
+                + (error == null ? "null" : org.json.JSONObject.quote(error)) + ")", null);
+    }
+
     // ---------- pont JavaScript ----------
     class Bridge {
+        /** Matrice du QR code : « taille:0101… » (sans marge), ou vide en cas d'erreur. */
+        @JavascriptInterface
+        public String qr(String text) {
+            try {
+                java.util.Map<com.google.zxing.EncodeHintType, Object> h = new java.util.HashMap<>();
+                h.put(com.google.zxing.EncodeHintType.ERROR_CORRECTION, com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M);
+                if (!StandardCharsets.ISO_8859_1.newEncoder().canEncode(text)) h.put(com.google.zxing.EncodeHintType.CHARACTER_SET, "UTF-8");
+                com.google.zxing.qrcode.encoder.ByteMatrix m = com.google.zxing.qrcode.encoder.Encoder.encode(
+                        text, com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M, h).getMatrix();
+                StringBuilder b = new StringBuilder().append(m.getWidth()).append(':');
+                for (int y = 0; y < m.getHeight(); y++)
+                    for (int x = 0; x < m.getWidth(); x++) b.append(m.get(x, y) == 1 ? '1' : '0');
+                return b.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /** json : [{d: base64, c: copies}] ; 12 octets par ligne. */
+        @JavascriptInterface
+        public void printLabels(String json, int darkness) {
+            java.util.List<LabelPrinter.Label> labels = new java.util.ArrayList<>();
+            try {
+                org.json.JSONArray a = new org.json.JSONArray(json);
+                for (int i = 0; i < a.length(); i++) {
+                    LabelPrinter.Label l = new LabelPrinter.Label();
+                    l.data = Base64.decode(a.getJSONObject(i).getString("d"), Base64.DEFAULT);
+                    l.lines = l.data.length / LabelPrinter.ROW_BYTES;
+                    l.copies = Math.max(1, a.getJSONObject(i).getInt("c"));
+                    labels.add(l);
+                }
+            } catch (Exception e) {
+                printState("error", 0, 0, "Étiquette invalide");
+                return;
+            }
+            runOnUiThread(() -> {
+                pendingLabels = labels;
+                pendingDarkness = darkness;
+                if (hasBtPermission()) startLabels();
+                else requestPermissions(btPermissions(), REQ_PERM_BT);
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelPrint() {
+            runOnUiThread(() -> { if (printer != null) printer.cancel(); });
+        }
+
+        /** Lecteur de QR code de Google : n'utilise pas la permission CAMERA de l'application. */
+        @JavascriptInterface
+        public void scanCode() {
+            runOnUiThread(() -> {
+                try {
+                    com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions o =
+                            new com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                                    .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE)
+                                    .enableAutoZoom()
+                                    .build();
+                    com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(MainActivity.this, o).startScan()
+                            .addOnSuccessListener(b -> scanResult(b.getRawValue(), null))
+                            .addOnFailureListener(e -> scanResult(null, e.getMessage()));
+                } catch (Exception e) {
+                    scanResult(null, e.getMessage());
+                }
+            });
+        }
+
         @JavascriptInterface
         public void saveFile(String name, String content) {
             runOnUiThread(() -> {
