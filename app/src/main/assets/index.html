@@ -140,6 +140,13 @@ svg{display:block}
 .dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 .dialog .btns button{padding:10px 16px;color:var(--accent);font-weight:500;font-size:16px;border-radius:6px}
 .dialog .btns button.red{color:var(--danger)}
+.lblprev{background:#fff;color:#111;border-radius:6px;padding:8px;text-align:center}
+.lblprev canvas{display:block;width:100%;image-rendering:pixelated}
+.lblrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;font-size:16px}
+.seg{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{padding:10px 12px;font-size:15px;color:var(--sub);min-width:44px}
+.seg button.on{background:var(--accent);color:#10222c}
+.seg .cnt{min-width:40px;text-align:center;font-weight:500}
 .colors{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:6px}
 .colors button{width:46px;height:46px;border-radius:50%;border:3px solid transparent}
 .colors button.sel{border-color:#fff}
@@ -206,6 +213,7 @@ svg{display:block}
     <div class="topbar">
       <button class="ib" data-act="back"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
       <div class="titles"><h1 id="listTitle"></h1><div class="s" id="listSub"></div></div>
+      <button class="ib" id="btnScan" data-act="scan" aria-label="Scanner une étiquette"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 12h16"/></svg></button>
       <button class="ib" data-act="listMenu"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/></svg></button>
     </div>
     <div class="tools">
@@ -245,6 +253,7 @@ svg{display:block}
         <div class="ft" data-act="editQty"><div class="fl">Quantité</div><div class="fv" id="eQty"></div></div>
         <div class="stepper"><button data-act="qtyMinus">−</button><button data-act="qtyPlus">+</button></div>
       </div>
+      <button class="copybtn" data-act="labelEdit">Étiquette QR</button>
       <button class="copybtn hidden" id="eCopy" data-act="editorCopy">Copier vers une autre liste</button>
       <button class="delbtn hidden" id="eDelete" data-act="deleteItem">Supprimer l'article</button>
     </div>
@@ -735,6 +744,7 @@ function listRowMenu(id, inList){
     {k:"ren", t:"Renommer", i:pencil},
     {k:"col", t:"Changer la couleur", i:`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>`},
     {k:"xls", t:"Exporter en Excel", i:`<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l6 8M15 8l-6 8"/></svg>`},
+    {k:"lbl", t:"Imprimer des étiquettes QR", i:`<svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 20h2"/></svg>`},
     {k:"unc", t:"Tout décocher", i:`<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>`},
     {k:"del", t:"Supprimer la liste", i:`<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>`, red:true}
   ], async k => {
@@ -742,6 +752,7 @@ function listRowMenu(id, inList){
     if(k === "col"){ const c = await colorBox(l.color); if(c){ l.color = c; await put("lists", l); } }
     if(k === "unc") await uncheckAll(l.id);
     if(k === "xls"){ exportExcel(l.id); return; }
+    if(k === "lbl"){ labelMenu(l.id); return; }
     if(k === "unfold"){ S.openCats[l.id] = new Set([...catsOf(l.id), NOCAT]); }
     if(k === "fold"){ S.openCats[l.id] = new Set(); }
     if(k === "del"){
@@ -905,6 +916,116 @@ function copyItem(id){
     if(v === "list") renderList(); else if(v === "lists") renderLists();
   });
 }
+
+/* ---------- étiquettes QR (imprimante Marklife P15, 203 dpi, 96 points de large) ---------- */
+const HEAD = 96, LABEL = {w:312, h:96};  // étiquette 12 × 40 mm
+const lpref = (k, d) => { try{ return localStorage.getItem(k) || d; }catch(e){ return d; } };
+const setLpref = (k, v) => { try{ localStorage.setItem(k, v); }catch(e){} };
+function drawLabel(name, cat){
+  // dessine l'étiquette en noir et blanc, 1 pixel = 1 point d'impression ; null si QR impossible
+  const L = LABEL, m = /^(\d+):([01]+)$/.exec(window.Android && Android.qr ? Android.qr(name) : "");
+  if(!m) return null;
+  const n = +m[1], s = Math.floor((L.h - 4) / n);
+  if(s < 2) return null;
+  const cv = document.createElement("canvas"); cv.width = L.w; cv.height = L.h;
+  const g = cv.getContext("2d", {willReadFrequently:true});
+  g.fillStyle = "#fff"; g.fillRect(0, 0, L.w, L.h); g.fillStyle = "#000";
+  const o = Math.floor((L.h - n * s) / 2), x0 = 12, tx = x0 + n * s + 16, tw = L.w - tx - 8;
+  for(let y = 0; y < n; y++) for(let x = 0; x < n; x++) if(m[2][y * n + x] === "1") g.fillRect(x0 + x * s, o + y * s, s, s);
+  const font = (px, b) => { g.font = `${b ? "bold " : ""}${px}px sans-serif`; };
+  const fit = (t, max, min, b, w) => { let p = max; font(p, b); while(p > min && g.measureText(t).width > w) font(--p, b); return p; };
+  const cut = (t, w) => { if(g.measureText(t).width <= w) return t; while(t && g.measureText(t + "…").width > w) t = t.slice(0, -1); return t + "…"; };
+  g.textBaseline = "alphabetic";
+  const c = cat && cat !== NOCAT ? cat : "";
+  {
+    const p = fit(name, 36, 20, true, tw);
+    if(g.measureText(name).width > tw){
+      // nom long : deux lignes
+      font(22, true);
+      let a = "", b = "";
+      for(const w of name.split(/(?<=[ \-_\/+])/)){ if(!b && (!a || g.measureText(a + w).width <= tw)) a += w; else b += w; }
+      if(!b) for(let k = a.length; k > 0; k--) if(g.measureText(a.slice(0, k)).width <= tw){ b = a.slice(k); a = a.slice(0, k); break; }
+      g.fillText(cut(a.trim(), tw), tx, c ? 32 : 42); g.fillText(cut(b.trim(), tw), tx, c ? 58 : 70);
+      if(c){ font(18, false); g.fillText(cut(c, tw), tx, 82); }
+    } else if(c){ g.fillText(name, tx, 46); font(20, false); g.fillText(cut(c, tw), tx, 74); }
+    else g.fillText(name, tx, L.h / 2 + p * .36);
+  }
+  const d = g.getImageData(0, 0, L.w, L.h);
+  for(let i = 0; i < d.data.length; i += 4){ const v = d.data[i] < 140 ? 0 : 255; d.data[i] = d.data[i+1] = d.data[i+2] = v; d.data[i+3] = 255; }
+  g.putImageData(d, 0, 0);
+  return cv;
+}
+function packLabel(cv){
+  // tourne l'étiquette de 90° : une ligne d'impression = une colonne de l'image, bas de l'étiquette en premier
+  const w = cv.width, h = cv.height, px = cv.getContext("2d").getImageData(0, 0, w, h).data;
+  const off = (HEAD - h) >> 1, out = new Uint8Array(w * HEAD / 8);
+  for(let x = 0; x < w; x++) for(let y = 0; y < h; y++) if(px[(y * w + x) * 4] < 128){
+    const k = HEAD - 1 - (y + off); out[x * HEAD / 8 + (k >> 3)] |= 0x80 >> (k & 7);
+  }
+  return out;
+}
+function labelBox(its, title){
+  its = its.filter(i => (i.name || "").trim());
+  if(!its.length){ toast("Donnez un nom à l'article"); return; }
+  if(!(window.Android && Android.qr)){ toast("Disponible seulement dans l'application Android"); return; }
+  let dark = +lpref("lblDark", 2), copies = 1;
+  const s = document.createElement("div"); s.className = "scrim center";
+  s.innerHTML = `<div class="dialog"><h2>${esc(title)}</h2><div class="lblprev"></div>
+    <div class="lblrow"><span>Noirceur</span><div class="seg" data-g="dark"><button data-v="1">Clair</button><button data-v="2">Normal</button><button data-v="3">Foncé</button></div></div>
+    <div class="lblrow"><span>Copies${its.length > 1 ? " de chaque" : ""}</span><div class="seg"><button data-c="-1">−</button><b class="cnt"></b><button data-c="1">+</button></div></div>
+    <div class="btns"><button data-r="0">Annuler</button><button class="go" data-r="1"></button></div></div>`;
+  const upd = () => {
+    const p = s.querySelector(".lblprev"), cv = drawLabel(its[0].name.trim(), its[0].cat); p.innerHTML = "";
+    if(cv) p.appendChild(cv); else p.textContent = "Nom trop long pour un QR code";
+    s.querySelectorAll("[data-g] button").forEach(b => b.classList.toggle("on", b.dataset.v === String(dark)));
+    s.querySelector(".cnt").textContent = copies;
+    const n = its.length * copies; s.querySelector(".go").textContent = n > 1 ? `Imprimer ${n} étiquettes` : "Imprimer";
+  };
+  s.addEventListener("click", e => {
+    if(e.target === s){ s.remove(); return; }
+    const b = e.target.closest("button"); if(!b) return;
+    if(b.dataset.c) copies = Math.min(50, Math.max(1, copies + +b.dataset.c));
+    else if(b.dataset.v){ dark = +b.dataset.v; setLpref("lblDark", dark); }
+    else { s.remove(); if(b.dataset.r === "1") printLabels(its, dark, copies); return; }
+    upd();
+  });
+  upd(); document.body.appendChild(s);
+}
+function printLabels(its, dark, copies){
+  const jobs = [], bad = [];
+  for(const i of its){ const cv = drawLabel(i.name.trim(), i.cat); if(cv) jobs.push({d:bytesToB64(packLabel(cv)), c:copies}); else bad.push(i.name); }
+  if(bad.length) toast(`Nom trop long, non imprimé : ${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "…" : ""}`, 5000);
+  if(!jobs.length) return;
+  const s = document.createElement("div"); s.className = "scrim center"; s.id = "printBox";
+  s.innerHTML = `<div class="dialog"><h2>Impression</h2><p id="printTxt">Préparation…</p><div class="btns"><button>Arrêter</button></div></div>`;
+  s.querySelector("button").onclick = e => { if(e.target.dataset.end){ s.remove(); return; } e.target.textContent = "Arrêt…"; Android.cancelPrint(); };
+  document.body.appendChild(s);
+  Android.printLabels(JSON.stringify(jobs), dark);
+}
+window.onPrintState = (st, done, total, msg) => {
+  const s = $("printBox"), t = st === "search" ? "Recherche de l'imprimante P15…" : st === "connect" ? "Connexion à l'imprimante…"
+    : st === "print" ? `Étiquette ${done + 1} sur ${total}…` : st === "done" ? `${total} étiquette${total > 1 ? "s" : ""} envoyée${total > 1 ? "s" : ""} à l'imprimante`
+    : st === "cancelled" ? `Arrêté : ${done} étiquette(s) sur ${total}` : msg + (done ? ` (${done} sur ${total} imprimées)` : "");
+  if(st === "done" || st === "cancelled"){ if(s) s.remove(); toast(t, 3500); return; }
+  if(!s){ if(st === "error") toast(t, 6000); return; }
+  $("printTxt").textContent = t;
+  if(st === "error"){ s.querySelector("h2").textContent = "Impression impossible"; const b = s.querySelector("button"); b.textContent = "Fermer"; b.dataset.end = "1"; }
+};
+function labelMenu(listId){
+  const its = S.items.filter(i => i.listId === listId), by = {};
+  its.forEach(i => (by[i.cat || NOCAT] ??= []).push(i));
+  const cats = Object.keys(by).sort(catOrder(listId));
+  if(!cats.length){ toast("Aucune pièce dans cette liste"); return; }
+  sheet("Imprimer les étiquettes de", cats.map(c => ({k:c, t:`${c} (${by[c].length})`, i:layers})), c => labelBox(by[c].sort(itemOrder), c));
+}
+window.onScan = (text, err) => {
+  if(err){ toast("Scanner indisponible : " + err, 5000); return; }
+  const q = (text || "").trim(); if(!q || S.stack[S.stack.length-1] !== "list") return;
+  const it = S.items.find(i => i.listId === S.curList && normName(i.name) === normName(q));
+  if(it){ ACT.gotoItem({dataset:{id:it.id}}); return; }
+  // pas dans cette liste : proposer « Créer »
+  S.mode = "all"; S.addQuery = q; $("addInput").value = q; renderList(); $("itemsBox").scrollTop = 0;
+};
 
 /* ---------- déplacer une pièce (catégorie ou autre liste) ---------- */
 async function placeItem(it, cat, beforeId, afterId){
@@ -1168,6 +1289,8 @@ const ACT = {
   clearFilter(){ S.filterCat = null; renderList(); },
   uncheckAll: async () => { await uncheckAll(S.curList); renderList(); },
   clearAdd(){ clearAdd(); renderList(); },
+  labelEdit(){ labelBox([{name:$("eName").value, cat:S.edit.cat}], "Étiquette QR"); },
+  scan(){ if(window.Android && Android.scanCode) Android.scanCode(); else toast("Disponible seulement dans l'application Android"); },
   gotoItem(el){
     // aller à la place de la pièce dans la liste complète
     const it = S.items.find(i => i.id === el.dataset.id); if(!it) return;
