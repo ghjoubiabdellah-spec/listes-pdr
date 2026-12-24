@@ -147,6 +147,7 @@ svg{display:block}
 .seg button{padding:10px 12px;font-size:15px;color:var(--sub);min-width:44px}
 .seg button.on{background:var(--accent);color:#10222c}
 .seg .cnt{min-width:40px;text-align:center;font-weight:500}
+.member .swmove,.member .swdel,.member [data-act=newList],.member [data-act=importData],.member [data-act=importAnylist],.member [data-act=manageCats],.member #eDelete{display:none}
 .colors{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:6px}
 .colors button{width:46px;height:46px;border-radius:50%;border:3px solid transparent}
 .colors button.sel{border-color:#fff}
@@ -172,7 +173,7 @@ svg{display:block}
   <!-- LISTES -->
   <section class="view" id="v-lists">
     <div class="topbar">
-      <h1>Listes</h1>
+      <div class="titles"><h1>Listes</h1><div class="s" id="syncLine"></div></div>
       <button class="ib" data-act="scan" aria-label="Scanner une étiquette"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 12h16"/></svg></button>
       <button class="ib" data-act="openSearch" aria-label="Rechercher"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></svg></button>
       <button class="ib" data-act="newList" aria-label="Nouvelle liste"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -188,6 +189,7 @@ svg{display:block}
   <section class="view hidden" id="v-settings">
     <div class="topbar"><h1>Paramètres</h1></div>
     <div class="scroll">
+      <button class="setrow" data-act="syncMenu"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/></svg><div><div class="t">Synchronisation</div><div class="d" id="syncTxt">Partager les listes entre plusieurs téléphones</div></div></button>
       <button class="setrow" data-act="exportData"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg><div><div class="t">Exporter une sauvegarde</div><div class="d">Enregistre toutes les listes, articles et photos dans un fichier</div></div></button>
       <button class="setrow" data-act="importData"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 19h16"/></svg><div><div class="t">Importer une sauvegarde</div><div class="d">Remplace les données actuelles par celles du fichier</div></div></button>
       <button class="setrow" data-act="importAnylist"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg><div><div class="t">Importer depuis AnyList</div><div class="d">Ajoute les pièces AnyList et télécharge leurs photos (Wi-Fi conseillé)</div></div></button>
@@ -266,6 +268,7 @@ svg{display:block}
 <input type="file" id="fileImport" accept="application/json,.json" class="hidden">
 <input type="file" id="fileAnylist" accept="application/json,.json" class="hidden">
 
+<script src="sync.js"></script>
 <script>
 "use strict";
 /* ---------- base de données (IndexedDB) ---------- */
@@ -289,7 +292,7 @@ function tx(store, mode, fn){
   return new Promise((res, rej) => {
     const t = db.transaction(store, mode);
     let out;
-    t.oncomplete = () => res(out);
+    t.oncomplete = () => { res(out); if(mode === "readwrite" && window.Sync_) Sync.touch(); };
     t.onerror = () => rej(t.error);
     t.onabort = () => rej(t.error || new Error("abort"));
     out = fn(t);
@@ -412,7 +415,7 @@ function renderList(){
     box.innerHTML = `<div class="cathead">Historique</div>` + (lg.length ? lg.map(e => {
       const d = new Date(e.t);
       const w = d.toLocaleDateString("fr-FR") + " " + d.toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
-      return `<div class="hrow" data-act="editItem" data-id="${e.itemId}"><span class="a">${esc(e.action)}</span><div style="flex:1;min-width:0"><div>${esc(e.name)}${e.qty != null ? ` <span class="q" style="color:var(--sub)">(${e.qty})</span>` : ""}</div><div class="w">${w}</div></div></div>`;
+      return `<div class="hrow" data-act="editItem" data-id="${e.itemId}"><span class="a">${esc(e.action)}</span><div style="flex:1;min-width:0"><div>${esc(e.name)}${e.qty != null ? ` <span class="q" style="color:var(--sub)">(${e.qty})</span>` : ""}</div><div class="w">${w}${e.who ? " · " + esc(e.who) : ""}${e.d ? ` · <b style="color:${e.d > 0 ? "#5fc77e" : "#f0a04b"}">${e.d > 0 ? "+" : "−"}${Math.abs(e.d)}</b>` : ""}</div></div></div>`;
     }).join("") : `<div class="empty">Aucun historique pour cette liste.</div>`);
     return;
   }
@@ -481,7 +484,8 @@ function renderSearch(){
 
 /* ---------- éditeur d'article ---------- */
 function openEditor(item, isNew){
-  S.edit = {...item}; S.editIsNew = isNew; S.editPhoto = undefined;
+  S.edit = {...item}; S.editBase = {...item}; S.editIsNew = isNew;
+  $("eName").readOnly = $("eNote").readOnly = !isNew && Sync.locked(); S.editPhoto = undefined;
   $("itemTitle").textContent = isNew ? "Nouvel article" : "Modifier";
   $("eName").value = item.name || "";
   $("eNote").value = item.note || "";
@@ -508,12 +512,21 @@ function fillEditor(){
 function autoGrow(){ const t = $("eNote"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; }
 $("eNote").addEventListener("input", autoGrow);
 
-const qtyZero = q => q == null || q === "" || +q === 0;
+const qtyZero = q => q == null || q === "" || +q <= 0;
+function rebaseEdit(e){
+  // la pièce a pu changer (autre téléphone) pendant l'édition : n'appliquer que ce qui a été modifié ici
+  const cur = S.items.find(i => i.id === e.id), base = S.editBase || {}; if(!cur) return null;
+  const o = {...cur};
+  for(const f in e) if(JSON.stringify(e[f]) !== JSON.stringify(base[f])) o[f] = f === "qty" && typeof e.qty === "number" && typeof base.qty === "number" && typeof cur.qty === "number" ? cur.qty + e.qty - base.qty : e[f];
+  return o;
+}
 async function saveItem(){
-  const e = S.edit; if(!e) return;
+  let e = S.edit; if(!e) return;
   e.name = $("eName").value.trim();
   e.note = $("eNote").value.trim();
   if(!e.name){ toast("Donnez un nom à l'article"); $("eName").focus(); return; }
+  const dq = !S.editIsNew && typeof e.qty === "number" && typeof S.editBase.qty === "number" ? e.qty - S.editBase.qty : 0;
+  if(!S.editIsNew){ e = rebaseEdit(e); if(!e){ toast("Pièce supprimée sur un autre téléphone"); goBack(); return; } }
   e.updated = Date.now();
   if(e.pos == null) e.pos = Date.now();
   { // quantité 0 ou non définie = barré automatiquement (le double tap reste possible)
@@ -529,7 +542,7 @@ async function saveItem(){
   await put("items", e);
   const idx = S.items.findIndex(i => i.id === e.id);
   if(idx >= 0) S.items[idx] = e; else S.items.push(e);
-  addLog(e, S.editIsNew ? "ajouté" : "modifié");
+  addLog(e, S.editIsNew ? "ajouté" : "modifié", dq);
   clearAdd();
   if(S.openCats[e.listId]) S.openCats[e.listId].add(e.cat || NOCAT);
   goBack();
@@ -543,8 +556,10 @@ async function deleteItem(){
   addLog(e, "supprimé");
   goBack();
 }
-async function addLog(item, action){
+async function addLog(item, action, d){
   const e = {t:Date.now(), listId:item.listId, itemId:item.id, name:item.name, qty:item.qty ?? null, action};
+  if(d) e.d = d;
+  if(Sync.live){ e.who = Sync.name; Sync.log(e); }
   S.log.push(e);
   try{
     await tx("log", "readwrite", t => { t.objectStore("log").add(e); });
@@ -748,7 +763,7 @@ function listRowMenu(id, inList){
     {k:"lbl", t:"Imprimer des étiquettes QR", i:`<svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 20h2"/></svg>`},
     {k:"unc", t:"Tout décocher", i:`<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>`},
     {k:"del", t:"Supprimer la liste", i:`<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>`, red:true}
-  ], async k => {
+  ].filter(o => !Sync.locked() || !["ren","col","unc","del"].includes(o.k)), async k => {
     if(k === "ren"){ const n = await promptBox("Renommer la liste", l.name, "Renommer"); if(n){ l.name = n; await put("lists", l); } }
     if(k === "col"){ const c = await colorBox(l.color); if(c){ l.color = c; await put("lists", l); } }
     if(k === "unc") await uncheckAll(l.id);
@@ -882,7 +897,7 @@ $("fileImport").addEventListener("change", async ev => {
   try{ data = JSON.parse(await f.text()); }catch(e){ toast("Fichier invalide"); return; }
   if(!data || data.app !== "listes-pdr" || !Array.isArray(data.items)){ toast("Ce n'est pas une sauvegarde Listes PDR"); return; }
   if(!await confirmBox("Importer la sauvegarde ?", `${data.lists.length} liste(s), ${data.items.length} article(s). Les données actuelles seront remplacées.`, "Importer")) return;
-  const done = busy("Importation…");
+  const done = busy("Importation…"); Sync.hold(1);
   try{
     await tx(["lists","items","photos","log"], "readwrite", t => {
       ["lists","items","photos","log"].forEach(s => t.objectStore(s).clear());
@@ -892,7 +907,7 @@ $("fileImport").addEventListener("change", async ev => {
     });
     await loadAll(); renderLists(); toast("Importation terminée");
   }catch(err){ toast("Erreur : " + err.message); }
-  done();
+  Sync.hold(-1); done();
 });
 
 /* ---------- copier une pièce vers une autre liste ---------- */
@@ -1034,6 +1049,7 @@ function scanAll(q){
 }
 window.onScan = (text, err) => {
   if(err){ toast("Scanner indisponible : " + err, 5000); return; }
+  if((text || "").startsWith("PDRSYNC:")){ Sync.onQR(text.trim()); return; }
   const q = (text || "").trim(), view = S.stack[S.stack.length-1]; if(!q) return;
   if(view === "lists"){ scanAll(q); return; }
   if(view !== "list") return;
@@ -1084,14 +1100,14 @@ function moveItemMenu(id){
 }
 
 /* ---------- gestes : double tap = barrer, glisser à droite = boutons, appui long = déplacer ---------- */
-const SW = 270;
+let SW = 270;
 let sw = null, swipeEnd = 0, lastTap = {id:null, t:0};
 let lp = null;      // appui long en attente
 let drag = null;    // déplacement en cours
 function closeSwipe(except){
   document.querySelectorAll(".irow .slide.open").forEach(sl => { if(sl !== except){ sl.classList.remove("open"); sl.style.transform = ""; } });
 }
-function canDrag(){ return S.stack[S.stack.length-1] === "list" && S.mode === "all" && !S.filterCat && !(S.addQuery || "").trim(); }
+function canDrag(){ return !Sync.locked() && S.stack[S.stack.length-1] === "list" && S.mode === "all" && !S.filterCat && !(S.addQuery || "").trim(); }
 document.addEventListener("pointerdown", e => {
   const sl = e.target.closest(".irow .slide");
   if(!sl){ if(!e.target.closest(".swbtns")) closeSwipe(); return; }
@@ -1349,12 +1365,15 @@ const ACT = {
   async editQty(){ const v = await promptBox("Quantité", S.edit.qty ?? "", "OK", "numeric"); if(v === null) return; if(v === ""){ S.edit.qty = null; } else { const n = parseInt(v, 10); if(isNaN(n) || n < 0){ toast("Nombre invalide"); return; } S.edit.qty = n; } fillEditor(); },
   exportData, importData(){ $("fileImport").click(); },
   importAnylist(){ $("fileAnylist").click(); },
-  manageCats(){ manageCats(); }
+  manageCats(){ manageCats(); },
+  syncMenu(){ Sync.menu(); }
 };
 document.addEventListener("click", ev => {
   const el = ev.target.closest("[data-act]");
   if(!el || el.closest(".scrim")) return;
   const f = ACT[el.dataset.act];
+  if(Sync.locked() && (["newList","swipeDel","deleteItem","swipeMove","importData","importAnylist","manageCats","uncheckAll"].includes(el.dataset.act)
+    || (["pickCat","photoMenu"].includes(el.dataset.act) && !S.editIsNew))){ toast("Réservé au propriétaire"); return; }
   if(f) f(el, ev);
 });
 $("searchInput").addEventListener("input", renderSearch);
@@ -1443,6 +1462,7 @@ async function loadAll(){
     }
     await autoBarreOnce();
     renderLists();
+    window.Sync_ = true; Sync.start();
   }catch(err){
     $("listsBox").innerHTML = `<div class="empty">Erreur de stockage : ${esc(err.message)}</div>`;
   }
