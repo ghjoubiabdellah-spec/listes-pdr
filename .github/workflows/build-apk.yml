@@ -22,6 +22,18 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Ajouter le module Firebase (synchronisation)
+        run: |
+          npm pack firebase@12.19.0
+          tar -xzf firebase-12.19.0.tgz package/firebase-app-compat.js package/firebase-auth-compat.js package/firebase-firestore-compat.js
+          mkdir -p app/src/main/assets/fb
+          mv package/firebase-*-compat.js app/src/main/assets/fb/
+          cd app/src/main/assets/fb && sha256sum -c <<'FIN'
+          11354507ecdd4a0f56f989800ccc8925baf120864d0b8fdd9c372e4c7ec059a6  firebase-app-compat.js
+          13ff243c467f542d591d7caf11b4dcce32414e1119d458d71293eb606197f0ec  firebase-auth-compat.js
+          38c5e3d7c53fefff59f68a49dab9589cea66fabc7aada2f68354bfeb52cca4cb  firebase-firestore-compat.js
+          FIN
+
       - name: Construire
         run: gradle assembleRelease --no-daemon --stacktrace
 
