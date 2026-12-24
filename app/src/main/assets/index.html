@@ -150,6 +150,7 @@ svg{display:block}
 .member .swmove,.member .swdel,.member [data-act=newList],.member [data-act=importData],.member [data-act=importAnylist],.member [data-act=manageCats],.member #eDelete{display:none}
 .histtabs{display:flex;justify-content:center;padding:12px 16px 4px}
 .histtabs .seg{width:100%}.histtabs .seg button{flex:1}
+.histxl{display:block;margin:6px auto 4px;color:var(--accent);font-size:15px;padding:8px 14px}
 .weeknav{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;font-size:17px}
 .weeknav button{width:56px;height:48px;font-size:30px;color:var(--accent)}.weeknav button:disabled{opacity:.25}
 .weeksum{display:flex;justify-content:space-between;padding:2px 18px 12px;font-size:15px;color:var(--sub);border-bottom:1px solid var(--line)}
@@ -420,7 +421,7 @@ function renderList(){
 
   if(S.mode === "hist"){
     const lg = S.log.filter(e => e.listId === l.id).sort((a,b) => b.t - a.t).slice(0, 150);
-    const tabs = `<div class="histtabs"><div class="seg">${[["out","Sorties"],["in","Entrées"],["all","Tout"]].map(([k, t]) => `<button data-act="histTab" data-k="${k}" class="${S.histTab === k ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
+    const tabs = `<div class="histtabs"><div class="seg">${[["out","Sorties"],["in","Entrées"],["all","Tout"]].map(([k, t]) => `<button data-act="histTab" data-k="${k}" class="${S.histTab === k ? "on" : ""}">${t}</button>`).join("")}</div></div><button class="histxl" data-act="exportHist">Exporter l'historique en Excel</button>`;
     if(S.histTab !== "all"){ box.innerHTML = tabs + weekHTML(l.id); return; }
     box.innerHTML = tabs + (lg.length ? lg.map(e => {
       const d = new Date(e.t);
@@ -887,31 +888,30 @@ function zipStore(files){
 }
 function xmlEsc(v){ return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 function colName(n){ let s = ""; n++; while(n){ const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
-function buildXlsx(sheetName, rows, widths){
-  const sn = (sheetName.replace(/[\[\]:*?\/\\]/g, " ").trim() || "Liste").slice(0, 31);
+function buildXlsx(sheets){   // [{name, rows, widths}] ; une cellule {v, s} porte son propre style (2 = date, 3 = heure)
   const cell = (v, r, c, st) => {
     const ref = colName(c) + (r + 1), s = st ? ` s="${st}"` : "";
     if(v === null || v === undefined || v === "") return "";
+    if(typeof v === "object") return `<c r="${ref}" s="${v.s}"><v>${v.v}</v></c>`;
     if(typeof v === "number") return `<c r="${ref}"${s}><v>${v}</v></c>`;
     return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
   };
-  const sd = rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c, r === 0 ? 1 : 0)).join("")}</row>`).join("");
-  const last = colName(rows[0].length - 1) + rows.length;
-  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:${last}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${sd}</sheetData><autoFilter ref="A1:${last}"/></worksheet>`;
-  const qn = "'" + sn.replace(/'/g, "''") + "'";
+  const sname = n => (n.replace(/[\[\]:*?\/\\]/g, " ").trim() || "Liste").slice(0, 31), last = sh => colName(sh.rows[0].length - 1) + sh.rows.length;
+  const sheetXml = sh => { const {rows, widths} = sh, sd = rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c, r === 0 ? 1 : 0)).join("")}</row>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:${last(sh)}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${sd}</sheetData><autoFilter ref="A1:${last(sh)}"/></worksheet>`; };
   return zipStore([
     ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((x, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
     ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEsc(sn)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">${xmlEsc(qn)}!$A$1:$${colName(rows[0].length - 1)}$${rows.length}</definedName></definedNames></workbook>`],
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((x, i) => `<sheet name="${xmlEsc(sname(x.name))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets><definedNames>${sheets.map((x, i) => `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${xmlEsc("'" + sname(x.name).replace(/'/g, "''") + "'")}!$A$1:$${colName(x.rows[0].length - 1)}$${x.rows.length}</definedName>`).join("")}</definedNames></workbook>`],
     ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((x, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ["xl/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
-    ["xl/worksheets/sheet1.xml", sheet]
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="hh:mm"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ...sheets.map((x, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(x)])
   ]);
 }
 function bytesToB64(b){ let s = ""; for(let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
@@ -922,8 +922,26 @@ function exportExcel(listId){
   its.sort((a, b) => cmp(a.cat || NOCAT, b.cat || NOCAT) || itemOrder(a, b));
   const rows = [["Catégorie", "Pièce", "Quantité", "Note", "Favori", "Barré"],
     ...its.map(i => [i.cat || NOCAT, i.name || "", (i.qty == null || i.qty === "" || isNaN(+i.qty)) ? "" : +i.qty, i.note || "", i.star ? "★" : "", i.checked ? "Oui" : ""])];
-  const bytes = buildXlsx(l.name, rows, [24, 26, 11, 40, 8, 8]);
-  const name = (l.name.replace(/[\\/:*?"<>|]/g, " ").trim() || "Liste") + " " + new Date().toISOString().slice(0,10) + ".xlsx";
+  saveXlsx(l.name + " " + new Date().toISOString().slice(0,10), [{name:l.name, rows, widths:[24, 26, 11, 40, 8, 8]}]);
+}
+/* ---------- export de l'historique (entrées et sorties seulement) ---------- */
+function exportHist(){
+  const l = S.lists.find(x => x.id === S.curList), all = S.log.filter(e => e.listId === l.id && e.d).sort((a, b) => a.t - b.t), n = new Date();
+  const p2 = v => String(v).padStart(2, "0"), dm = d => p2(d.getDate()) + "-" + p2(d.getMonth() + 1), w0 = weekStart(S.histWeek), w1 = weekStart(S.histWeek + 1), m0 = new Date(n.getFullYear(), n.getMonth(), 1);
+  const per = {w:[w0, w1, `semaine ${dm(w0)} au ${dm(new Date(w1 - 1))}`], m:[m0, new Date(n.getFullYear(), n.getMonth() + 1, 1), "mois " + p2(n.getMonth() + 1) + "-" + n.getFullYear()], a:[0, Infinity, "tout " + dm(n) + "-" + n.getFullYear()]};
+  const pick = k => all.filter(e => e.t >= per[k][0] && e.t < per[k][1]), lab = (t, k) => { const c = pick(k).length; return `${t} (${c} mouvement${c > 1 ? "s" : ""})`; };
+  sheet("Exporter l'historique en Excel", [{k:"w", t:lab(`Semaine du ${dm(w0).replace("-", "/")} au ${dm(new Date(w1 - 1)).replace("-", "/")}`, "w"), i:layers}, {k:"m", t:lab("Ce mois", "m"), i:layers}, {k:"a", t:lab("Tout l'historique", "a"), i:layers}], k => {
+    const mv = pick(k); if(!mv.length){ toast("Aucune entrée ni sortie pour cette période"); return; }
+    const it = new Map(S.items.map(i => [i.id, i])), nm = e => (it.get(e.itemId) || e).name, ct = e => it.has(e.itemId) ? it.get(e.itemId).cat || NOCAT : "(supprimée)", tot = new Map();
+    const rows = [["Date", "Heure", "Pièce", "Catégorie", "Mouvement", "Quantité", "Reste", "Personne", "Machine"], ...mv.map(e => {
+      const d = new Date(e.t), t = tot.get(e.itemId) || [nm(e), ct(e), 0, 0]; t[e.d < 0 ? 2 : 3] += Math.abs(e.d); tot.set(e.itemId, t);
+      return [{v:Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5 + 25569, s:2}, {v:(d.getHours() * 60 + d.getMinutes()) / 1440, s:3}, nm(e), ct(e), e.d < 0 ? "Sortie" : "Entrée", Math.abs(e.d), e.qty ?? 0, e.who || "", e.m || ""]; })];
+    saveXlsx(`Mouvements ${l.name} ${per[k][2]}`, [{name:"Mouvements", rows, widths:[12, 8, 26, 24, 12, 10, 8, 18, 22]},
+      {name:"Totaux", rows:[["Pièce", "Catégorie", "Sorties", "Entrées"], ...[...tot.values()].sort((a, b) => b[2] - a[2] || b[3] - a[3])], widths:[26, 24, 10, 10]}]);
+  });
+}
+function saveXlsx(title, sheets){
+  const bytes = buildXlsx(sheets), name = (title.replace(/[\\/:*?"<>|]/g, " ").trim() || "Liste") + ".xlsx";
   const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   if(window.Android && Android.saveBase64) Android.saveBase64(name, mime, bytesToB64(bytes));
   else { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], {type:mime})); a.download = name; a.click(); }
@@ -1353,6 +1371,7 @@ const ACT = {
   listRowMenu(el, ev){ ev.stopPropagation(); listRowMenu(el.dataset.id); },
   listMenu,
   toggleFav(){ S.mode = S.mode === "fav" ? "all" : "fav"; renderList(); },
+  exportHist,
   histTab(el){ S.histTab = el.dataset.k; renderList(); },
   histWeek(el){ S.histWeek = Math.min(0, S.histWeek + +el.dataset.d); renderList(); $("itemsBox").scrollTop = 0; },
   toggleHist(){ S.histWeek = 0; $("itemsBox").scrollTop = 0; S.mode = S.mode === "hist" ? "all" : "hist"; renderList(); },
