@@ -22,11 +22,12 @@ service cloud.firestore {
     match /items/{id} {
       allow read: if owner() || member();
       allow create: if (owner() || (member() && request.resource.data.deleted == false)) && stamp()
-        && request.resource.data.keys().hasOnly(['listId', 'name', 'note', 'cat', 'qty', 'checked', 'pos', 'created', 'deleted', 'own', 'u', 'by'])
+        && request.resource.data.keys().hasOnly(['listId', 'name', 'note', 'cat', 'qty', 'checked', 'pos', 'created', 'deleted', 'own', 'lab', 'u', 'by'])
         && request.resource.data.get('own', request.auth.uid) == request.auth.uid
         && request.resource.data.name is string && request.resource.data.name.size() <= 500;
-      // les autres téléphones : quantité et barre rouge seulement
-      allow update: if stamp() && (owner() || (member() && changed().hasOnly(['qty', 'checked', 'u', 'by'])
+      // les autres téléphones : quantité, barre rouge et étiquette imprimée seulement
+      allow update: if stamp() && (owner() || (member() && changed().hasOnly(['qty', 'checked', 'lab', 'u', 'by'])
+        && request.resource.data.get('lab', '') is string && request.resource.data.get('lab', '').size() <= 500
         && (request.resource.data.qty == null || request.resource.data.qty is number) && request.resource.data.checked is bool));
       allow delete: if owner();
     }

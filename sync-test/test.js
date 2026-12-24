@@ -86,6 +86,10 @@ const until = async (f, ms = 15000) => { const e = Date.now() + ms; let v; while
   await own.evaluate(async () => { const i = S.items.find(i => i.id === 'i4'); openEditor(i, false); S.editPhoto = {data:IMG('pink', 1000), thumb:IMG('pink', 210)}; await saveItem(); const j = S.items.find(i => i.id === 'i5'); openEditor(j, false); S.editPhoto = null; await saveItem(); });
   ok('photo remplacée et photo supprimée', await until(async () => await same('i4') && !await th(A1, 'i5') && !await th(A2, 'i5'), 30000));
 
+  // ---- étiquettes imprimées
+  await A1.evaluate(() => setLab(S.items.filter(i => i.name === 'P0021' || i.name === 'P0022'), true)); ok('étiquette verte partagée', await until(() => own.evaluate(() => isLab(S.items.find(i => i.name === 'P0021')) && isLab(S.items.find(i => i.name === 'P0022')))));
+  await own.evaluate(async () => { const i = S.items.find(i => i.name === 'P0022'); i.name = 'P0022B'; await put('items', i); }); ok('renommée : redevient blanche partout', await until(() => A2.evaluate(() => { const i = S.items.find(i => i.name === 'P0022B'); return i && !isLab(i); })));
+
   // ---- droits (écran)
   await A1.evaluate(() => { ACT.openList({dataset:{id:S.lists[0].id}}); const i = S.items.find(i => i.name === 'P0013'); openEditor(i, false); }); await wait(200);
   ok('écran : nom verrouillé, pas de Supprimer', await A1.evaluate(() => $('eName').readOnly && getComputedStyle($('eDelete')).display === 'none'));
