@@ -368,7 +368,7 @@ const Sync = (() => {
     const m = /^(\d+):([01]+)$/.exec(window.Android && Android.qr ? Android.qr("PDRSYNC:" + btoa(JSON.stringify(cfg || JSON.parse(LS("cfg"))))) : ""); if(!m) return;
     const n = +m[1], z = 6, cv = document.createElement("canvas"); cv.width = cv.height = (n + 8) * z; const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); g.fillStyle = "#000";
     for(let i = 0; i < n * n; i++) if(m[2][i] === "1") g.fillRect((i % n + 4) * z, (Math.floor(i / n) + 4) * z, z, z);
-    const s = document.createElement("div"); s.className = "scrim center"; s.innerHTML = `<div class="dialog"><h2>Inviter un téléphone</h2><p>Sur l'autre téléphone : ouvrez Listes PDR et scannez ce code avec le bouton scanner.</p><div class="btns"><button>Fermer</button></div></div>`;
+    const s = document.createElement("div"); s.className = "scrim center"; s.innerHTML = `<div class="dialog"><h2>Inviter un téléphone</h2><p>Sur l'autre téléphone : ouvrez PDR Stock et scannez ce code avec le bouton scanner.</p><div class="btns"><button>Fermer</button></div></div>`;
     cv.style.cssText = "width:100%;image-rendering:pixelated;border-radius:6px"; s.querySelector("p").after(cv); s.onclick = e => { if(e.target === s || e.target.closest("button")) s.remove(); }; document.body.appendChild(s);
   }
   async function stop(){
