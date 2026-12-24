@@ -173,6 +173,7 @@ svg{display:block}
   <section class="view" id="v-lists">
     <div class="topbar">
       <h1>Listes</h1>
+      <button class="ib" data-act="scan" aria-label="Scanner une étiquette"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 12h16"/></svg></button>
       <button class="ib" data-act="openSearch" aria-label="Rechercher"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></svg></button>
       <button class="ib" data-act="newList" aria-label="Nouvelle liste"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
@@ -1018,9 +1019,24 @@ function labelMenu(listId){
   if(!cats.length){ toast("Aucune pièce dans cette liste"); return; }
   sheet("Imprimer les étiquettes de", cats.map(c => ({k:c, t:`${c} (${by[c].length})`, i:layers})), c => labelBox(by[c].sort(itemOrder), c));
 }
+function scanAll(q){
+  // scan depuis l'écran Listes : chercher la pièce dans toutes les listes
+  const ls = [...S.lists].sort((a,b) => (a.order ?? 0) - (b.order ?? 0)), hits = [];
+  for(const l of ls){ const it = S.items.find(i => i.listId === l.id && normName(i.name) === normName(q)); if(it) hits.push({l, it}); }
+  const open = l => ACT.openList({dataset:{id:l.id}});
+  const goHit = h => { open(h.l); ACT.gotoItem({dataset:{id:h.it.id}}); };
+  if(hits.length === 1){ goHit(hits[0]); return; }
+  if(hits.length){ sheet(`« ${q} » est dans ${hits.length} listes`, hits.map((h, k) => ({k:String(k), t:`${h.l.name} (quantité : ${h.it.qty ?? "non définie"})`, i:layers})), k => goHit(hits[+k])); return; }
+  if(!ls.length){ toast("Pièce introuvable"); return; }
+  sheet(`Pièce introuvable : « ${q} ». La créer dans :`, ls.map(l => ({k:l.id, t:l.name, i:layers})), id => {
+    open(ls.find(l => l.id === id)); S.addQuery = q; ACT.createFromQuery();
+  });
+}
 window.onScan = (text, err) => {
   if(err){ toast("Scanner indisponible : " + err, 5000); return; }
-  const q = (text || "").trim(); if(!q || S.stack[S.stack.length-1] !== "list") return;
+  const q = (text || "").trim(), view = S.stack[S.stack.length-1]; if(!q) return;
+  if(view === "lists"){ scanAll(q); return; }
+  if(view !== "list") return;
   const it = S.items.find(i => i.listId === S.curList && normName(i.name) === normName(q));
   if(it){ ACT.gotoItem({dataset:{id:it.id}}); return; }
   // pas dans cette liste : proposer « Créer »
